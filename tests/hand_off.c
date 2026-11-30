@@ -2,7 +2,7 @@
 // on fresh memory, asks for its step's surface, waits for the grid the host gives it, then hands
 // off to STEP + 1. The last step closes the window. A leave from a popup the host replaced must
 // not close the popup after it. sc2 exits 0 when every step got its grid.
-//   hand_off nowhere  hands off to a program that does not exist; sc2 exits 127
+//   hand_off nowhere  hands off to a program that does not exist; sc2 says so and shows its prompt
 #define _POSIX_C_SOURCE 200809L
 #include <stdbool.h>
 #include <stdio.h>

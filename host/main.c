@@ -1,5 +1,6 @@
 // sc2 PROGRAM [ARGUMENT...]: runs one sc*2 program and draws it in a Wayland window, panel or
 // popup, as the program asks.
+#include <errno.h>
 #include <fcntl.h>
 #include <sched.h>
 #include <signal.h>
@@ -110,28 +111,46 @@ static bool events_create(Host *host) {
 }
 
 // Between fork and exec only async-signal-safe calls, since the GPU may have started threads.
+// False, with errno set, when command could not start; a close-on-exec pipe carries exec's errno.
 static bool program_start(Host *host, char **command) {
     int inherited[] = {host->memory_file, host->commit_event, host->input_event};
+    int report[2];
     const char *names[] = {"SC2_SHARED_FD", "SC2_COMMIT_FD", "SC2_INPUT_FD"};
     for (int index = 0; index < 3; index++) {
         char number[16];
         snprintf(number, sizeof number, "%d", inherited[index]);
         setenv(names[index], number, 1);
     }
+    if (pipe2(report, O_CLOEXEC) < 0)
+        return false;
     pid_t program = fork();
-    if (program < 0)
-        return failed("cannot start the program");
+    int error = errno;  // fork's, or exec's once the pipe brings it
     if (program == 0) {
         prctl(PR_SET_PDEATHSIG, SIGTERM);  // the program ends with its host
         for (int index = 0; index < 3; index++)
             fcntl(inherited[index], F_SETFD, 0);
         execvp(command[0], command);
+        error = errno;
+        write(report[1], &error, sizeof error);
         _exit(127);
+    }
+    close(report[1]);
+    bool started = program > 0 && read(report[0], &error, sizeof error) != sizeof error;
+    close(report[0]);
+    if (!started) {
+        if (program > 0)
+            waitpid(program, nullptr, 0);
+        errno = error;
+        return false;
     }
     host->program_id = program;
     host->program_exit = (int)syscall(SYS_pidfd_open, program, 0);
-    if (host->program_exit < 0)
-        return failed("cannot watch the program");
+    if (host->program_exit < 0) {
+        kill(program, SIGKILL);
+        waitpid(program, nullptr, 0);
+        host->program_id = 0;
+        return false;
+    }
     return true;
 }
 
@@ -165,22 +184,19 @@ static uint8_t exit_take(Host *host) {
     return SC2_EXIT_HAND_OFF;
 }
 
-static int program_reap(Host *host) {
+static void program_reap(Host *host) {
     int status = 0;
     waitpid(host->program_id, &status, 0);
     close(host->program_exit);
     host->program_id = 0;
     host->program_exit = -1;
-    if (WIFEXITED(status) && WEXITSTATUS(status) == 127)
-        failed("cannot run the program");
-    return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+    host->exit_status = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
 }
 
-// The program in host->words takes the window, on memory zeroed as for the first program, so it
-// starts as that one did. Its surface is placed again at its first commit.
-static bool guest_next(Host *host) {
+// Zeroes the memory but the header, as for the first program, so the next one, or the prompt,
+// starts as that did. The surface is placed again at the next commit.
+void memory_restart(Host *host) {
     uint64_t count;
-    program_reap(host);
     graphics_wait(&host->graphics);
     buffer_destroy(&host->graphics, &host->drawing.pixels);  // the import pins the old pages
     memset(host->drawing.copied_images, 0, sizeof host->drawing.copied_images);
@@ -200,17 +216,50 @@ static bool guest_next(Host *host) {
     input_end(host);
     read(host->commit_event, &count, sizeof count);
     read(host->input_event, &count, sizeof count);
+    host->window.placed = false;
+}
 
+static void start_failed(Host *host, const char *name, int error) {
+    snprintf(host->prompt.message, sizeof host->prompt.message, "%s: %s", name,
+             error == ENOENT ? "not found" : strerror(error));
+    fprintf(stderr, "sc2: %s\n", host->prompt.message);
+}
+
+// The program in host->words takes the window; the prompt does when it cannot start.
+static void guest_start(Host *host) {
+    memory_restart(host);
+    host->prompt.shown = false;
     const char *slash = strrchr(host->words[0], '/');
     host->window.file_name = slash ? slash + 1 : host->words[0];
-    host->window.placed = false;
-    return program_start(host, host->words);
+    if (program_start(host, host->words))
+        return;
+    start_failed(host, host->words[0], errno);
+    prompt_show(host);
+}
+
+// What follows a program's exit: the prompt, the next program, or the end. False to close.
+static bool program_ended(Host *host) {
+    bool drew = host->window.placed;
+    program_reap(host);
+    uint8_t kind = exit_take(host);
+    if (kind == SC2_EXIT_CLOSE)
+        return false;
+    if (kind == SC2_EXIT_HAND_OFF) {
+        guest_start(host);
+        return true;
+    }
+    host->prompt.message[0] = 0;
+    if (!drew)
+        snprintf(host->prompt.message, sizeof host->prompt.message, "%.200s: not an sc2 program (exit %d)",
+                 host->window.file_name, host->exit_status);
+    prompt_show(host);
+    return true;
 }
 
 // Vulkan's WSI reads the display too, so events may already sit in the queue: dispatch them
 // before polling, and read through prepare/read so neither reader steals the other's events.
 // Wayland callbacks run inside an input section, so they write incoming freely.
-// Runs until the program exits or is closed; false when the compositor was lost.
+// Runs until the window closes; false when the compositor was lost.
 static bool host_run(Host *host) {
     struct wl_display *display = host->display;
     uint64_t count;
@@ -261,8 +310,15 @@ static bool host_run(Host *host) {
             return failed("lost the compositor");
         if (host->incoming->closed)
             return true;
-        if (waiting[3].revents && !(exit_take(host) == SC2_EXIT_HAND_OFF && guest_next(host)))
+        if (waiting[3].revents && !program_ended(host))
             return true;
+        if (host->prompt.shown) {
+            int typed = prompt_update(host);
+            if (typed == PROMPT_CLOSE)
+                return true;
+            if (typed == PROMPT_RUN)
+                guest_start(host);
+        }
     }
 }
 
@@ -283,26 +339,24 @@ static void host_close(Host *host) {
 // so a program cannot keep its window from closing.
 static int program_wait(Host *host) {
     if (host->program_id <= 0)
-        return 1;
+        return host->exit_status;
     input_begin(host);
     host->incoming->closed = 1;
     input_end(host);
     struct pollfd exited = {.fd = host->program_exit, .events = POLLIN};
     if (poll(&exited, 1, CLOSE_PATIENCE) <= 0)
         kill(host->program_id, SIGKILL);
-    return program_reap(host);
+    program_reap(host);
+    return host->exit_status;
 }
 
+// sc2 [PROGRAM [ARGUMENT...]]: PROGRAM is the first guest; without it, the prompt is.
 int main(int argument_count, char **arguments) {
-    int program = 1;
-    if (argument_count <= program) {
-        // (hole prompt :tags core :sev gap) with no program sc2 prints usage, and a program that exits with SC2_EXIT_RETURN closes the window; sc2 should show its one-line prompt (host/prompt.c) for both, and start what is typed through guest_next.
-        fprintf(stderr, "usage: sc2 PROGRAM [ARGUMENT...]\n");
-        return 2;
-    }
     signal(SIGPIPE, SIG_IGN);  // a closed clipboard pipe fails with EPIPE instead
-    const char *slash = strrchr(arguments[program], '/');
+    char **command = argument_count > 1 ? arguments + 1 : nullptr;
+    const char *slash = command ? strrchr(command[0], '/') : nullptr;
     host.window.scale = 120;
+    host.program_exit = -1;
     bool started = shared_create(&host);
     if (started)
         settings_open(&host);
@@ -311,11 +365,13 @@ int main(int argument_count, char **arguments) {
         && wayland_connect(&host)
         && (font_load(&host.font, host.settings.font_path, host.settings.font_size, host.window.scale)
             || failed(host.font.problem))
-        && window_open(&host, slash ? slash + 1 : arguments[program])
-        && program_start(&host, arguments + program)
-        && graphics_open(&host)
-        && atlas_open(&host)
-        && draw_open(&host);
+        && window_open(&host, !command ? "sc2" : slash ? slash + 1 : command[0]);
+    bool running = started && command && program_start(&host, command);  // before the GPU starts its threads
+    if (started && command && !running)
+        start_failed(&host, command[0], errno);
+    started = started && graphics_open(&host) && atlas_open(&host) && draw_open(&host);
+    if (started && !running)
+        prompt_show(&host);
     bool kept_display = started && host_run(&host);
     int status = program_wait(&host);
     host_close(&host);

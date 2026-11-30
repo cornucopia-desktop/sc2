@@ -29,7 +29,7 @@ if [ -n "${WAYLAND_DISPLAY:-}" ]; then
     echo "sc2 survives programs that break the contract (each opens a window for 2 s)"
     "${CC:-clang}" -std=c99 -Wall -Wextra -I "$ROOT/include" "$ROOT/tests/hostile.c" "$BUILD/libsc2.a" \
         -o "$BUILD/hostile"
-    for mode in garbage stuck shrink; do
+    for mode in garbage shrink; do
         status=0
         timeout 20 "$BUILD/sc2" "$BUILD/hostile" "$mode" || status=$?
         if [ "$status" -ne 0 ]; then
@@ -38,6 +38,13 @@ if [ -n "${WAYLAND_DISPLAY:-}" ]; then
         fi
         echo "ok   $mode"
     done
+    status=0
+    timeout 6 "$BUILD/sc2" "$BUILD/hostile" stuck || status=$?
+    if [ "$status" -ne 124 ]; then  # still on its prompt when the timeout ends it
+        echo "FAIL sc2 with a stuck program: exit $status, not back on the prompt" >&2
+        exit 1
+    fi
+    echo "ok   stuck"
 
     echo "sc2 hands its window from program to program: popup, window, popups, panel (one window, 8 s)"
     "${CC:-clang}" -std=c99 -Wall -Wextra -I "$ROOT/include" "$ROOT/tests/hand_off.c" "$BUILD/libsc2.a" \
@@ -49,13 +56,20 @@ if [ -n "${WAYLAND_DISPLAY:-}" ]; then
         exit 1
     fi
     echo "ok   hand-off"
-    status=0
-    timeout 20 "$BUILD/sc2" "$BUILD/hand_off" nowhere 2> /dev/null || status=$?
-    if [ "$status" -ne 127 ]; then
-        echo "FAIL sc2 handing off to a missing program: exit $status, not 127" >&2
-        exit 1
-    fi
-    echo "ok   hand-off to a missing program"
+
+    echo "sc2 shows its prompt with no program, and when a program cannot start (three windows, 3 s each)"
+    prompted() {  # COMMAND... : sc2 COMMAND is still up when the timeout ends it, and said why
+        local said status=0
+        said="$(timeout 3 "$BUILD/sc2" "$@" 2>&1)" || status=$?
+        if [ "$status" -ne 124 ] || ! grep -q "${expected:-.}" <<< "${said:-.}"; then
+            echo "FAIL sc2 $*: exit $status, said: $said" >&2
+            exit 1
+        fi
+    }
+    expected="" prompted
+    expected="sc2: /nowhere/program: not found" prompted /nowhere/program
+    expected="sc2: /nowhere/program: not found" prompted "$BUILD/hand_off" nowhere
+    echo "ok   prompt"
 
     echo "sc2 reads sc2.conf, follows its from, and reloads when that file changes (two more windows)"
     "${CC:-clang}" -std=c99 -Wall -Wextra -I "$ROOT/include" "$ROOT/tests/look.c" "$BUILD/libsc2.a" \

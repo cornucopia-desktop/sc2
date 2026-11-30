@@ -30,9 +30,13 @@ build/sc2 build/examples/hello
 build/sc2 build/examples/image
 ```
 
-`sc2 PROGRAM [ARGUMENT...]` starts the program, shows it in a window, panel
-or popup as the program asks (`include/contract.md`, "Placement"), and exits
-with the program's exit status.
+`sc2 [PROGRAM [ARGUMENT...]]` starts the program and shows it in a window, panel
+or popup as the program asks (`include/contract.md`, "Placement"). The window
+outlives it, as a terminal outlives what runs in it. A program can hand the
+window to the next one, or close it; one that just exits brings back sc2's
+prompt, a centered line where you type the next command (words split on
+spaces, no shell). Ctrl+D on an empty line closes the window. `sc2` alone
+starts on the prompt. sc2 exits with the last program's exit status.
 
 ## A program
 

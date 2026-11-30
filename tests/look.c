@@ -22,8 +22,11 @@ int main(int argument_count, char **arguments) {
         shown = screen->host_palette[0];
         printf("%08x\n", (unsigned)shown);
         fflush(stdout);
-        if (++printed == wanted)
+        if (++printed == wanted) {
+            sc2_close_window(screen);
             return 0;
+        }
     }
+    sc2_close_window(screen);
     return 3;
 }

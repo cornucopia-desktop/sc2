@@ -216,6 +216,20 @@ typedef struct {
     uint8_t  paste_request_data;
 } Commit;  // the small fields of one whole commit that the host acts on
 
+enum { PROMPT_CAPACITY = 1024 };  // codepoints typed
+
+typedef struct {
+    uint32_t typed[PROMPT_CAPACITY];
+    uint32_t length;                           // of typed
+    uint32_t text_read_index;                  // into incoming's text ring
+    char     message[256];                     // over the line: why the last program ended
+    uint16_t columns, rows;                    // the grid it was last drawn for
+    uint32_t palette[16];                      // and the colors
+    bool     shown;                            // no program runs, and the prompt has the window
+} Prompt;  // sc2's own line, where a command is typed
+
+enum { PROMPT_TYPING, PROMPT_RUN, PROMPT_CLOSE };
+
 typedef struct {
     uint32_t begun;                            // commit_sequence when this try began
     uint64_t deadline;                         // CLOCK_MONOTONIC nanoseconds; the read gives up after it
@@ -242,6 +256,7 @@ typedef struct {
     int         repeat_timer;                  // timerfd; keyboard arms it
     int         program_exit;                  // pidfd; readable once the program exits
     pid_t       program_id;                    // 0 once reaped
+    int         exit_status;                   // of the program reaped last
     char        command[SC2_EXIT_COMMAND_CAPACITY];  // the words of the last hand-off
     char       *words[SC2_EXIT_WORD_CAPACITY + 1];   // into command, 0 ended
     uint32_t    input_serial;                  // of the last input event; copy needs it
@@ -260,6 +275,7 @@ typedef struct {
     Drawing   drawing;
     Settings  settings;                        // changed only in settings_update
     Config    config;
+    Prompt    prompt;
     Placement placements[NODE_COUNT];       // drawn nodes, flattened
 } Host;
 
@@ -295,6 +311,11 @@ void       input_begin(Host *host);
 void       input_end(Host *host);
 CommitRead commit_read_begin(const Host *host);
 bool       commit_read_retry(const Host *host, CommitRead *read);
+void       memory_restart(Host *host);
+
+// prompt.c
+void prompt_show(Host *host);
+int  prompt_update(Host *host);
 
 // wayland.c
 bool wayland_connect(Host *host);

@@ -1,5 +1,6 @@
 // A program that breaks the contract on purpose. tests/run.sh runs each mode under sc2, which
-// must keep running and exit with the program's status.
+// must keep running. garbage and shrink close the window as they end, so sc2 exits with their
+// status; stuck leaves no whole commit to read, so sc2 goes back to its prompt.
 //   garbage  writes random bytes over everything it owns, every tick
 //   stuck    leaves commit_sequence odd, as if it died halfway through a commit
 //   shrink   tries to shrink the shared memory before mapping it
@@ -46,10 +47,12 @@ int main(int argument_count, char **arguments) {
             screen->idle_tick_rate = 240;
             screen->copy_sequence = 0;     // so the test leaves the user's clipboard alone
             screen->paste_request = 0;
+            screen->exit_kind = SC2_EXIT_CLOSE;  // so the test never hands off to random words
         }
         if (strcmp(mode, "stuck") == 0 && tick == 10)
             shared->header.commit_sequence |= 1;  // each commit adds 2, so it stays odd
     }
+    sc2_close_window(screen);
     sc2_close(screen);
     return 0;
 }
