@@ -1,3 +1,4 @@
+#include <string.h>
 #include <sys/mman.h>
 #include <sys/timerfd.h>
 #include <unistd.h>
@@ -42,16 +43,23 @@ static void keyboard_enter(void *data, struct wl_keyboard *, uint32_t serial, st
 }
 
 // Releases every held key, since their releases go to the window that has focus now. A popup that
-// asked to closes.
-static void keyboard_leave(void *data, struct wl_keyboard *, uint32_t, struct wl_surface *) {
+// asked to closes; a leave from a surface the host replaced arrives as 0 and closes nothing.
+static void keyboard_leave(void *data, struct wl_keyboard *, uint32_t, struct wl_surface *surface) {
     Host *host = data;
     for (int scancode = 0; scancode < KEY_CAPACITY; scancode++) {
         transition_set(&host->incoming->key_transitions[scancode], false);
         host->keyboard.reserved[scancode] = false;
     }
     repeat_arm(host, 0);
-    if (host->window.close_on_leave)
+    if (host->window.close_on_leave && surface == host->window.surface)
         host->incoming->closed = 1;
+}
+
+// Inside an input section, for a new program: no key it did not press repeats, and every held key's
+// release goes to it.
+void keyboard_restart(Host *host) {
+    memset(host->keyboard.reserved, 0, sizeof host->keyboard.reserved);
+    repeat_arm(host, 0);
 }
 
 // The keys the contract keeps for the host, under Ctrl: =, + and - zoom, 0 zooms back, and Shift+Q

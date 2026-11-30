@@ -17,6 +17,11 @@ enum {
     SC2_PIXEL_CAPACITY = 1073741824    // reserved address space; untouched pages cost nothing
 };
 
+// After the program exits: back to the host's prompt, the next program in the same window, or
+// the window closes.
+enum { SC2_EXIT_RETURN, SC2_EXIT_HAND_OFF, SC2_EXIT_CLOSE };
+enum { SC2_EXIT_COMMAND_CAPACITY = 4096, SC2_EXIT_WORD_CAPACITY = 64 };
+
 // A codepoint drawn in one of the program's styles. The cell after a wide cell is its right half:
 // the wide glyph spans both in the wide cell's style, and the right half's own bits are not drawn.
 typedef uint32_t sc2_cell;  // wide:1 | style:10 | codepoint:21
@@ -103,7 +108,7 @@ typedef struct {
     sc2_style styles[SC2_STYLE_CAPACITY];
     sc2_node nodes[255];
 
-    // the window; the surface_ fields are read once, at the first commit
+    // the window; the surface_ fields are read at the program's first commit
     char     title[256];                     // UTF-8, ends at the first 0; empty shows the file name
     char     app_id[64];                     // for window rules; empty sets none
     uint16_t surface_columns, surface_rows;  // a popup's size; a panel's thickness across its edge
@@ -117,6 +122,11 @@ typedef struct {
     uint32_t copy_length;
     uint8_t  paste_request_data;             // one SC2_DATA_ bit from paste_offered
     uint8_t  copy_data;                      // SC2_DATA_ bits the copy is offered as
+
+    // what the host does once the program exits
+    char     exit_command[SC2_EXIT_COMMAND_CAPACITY];  // SC2_EXIT_HAND_OFF: words, each ending in a 0
+    uint16_t exit_command_length;            // bytes of exit_command in use
+    uint8_t  exit_kind;                      // SC2_EXIT_
 
     // the loop
     uint16_t tick_rate;                      // ticks per second, default 240
@@ -148,7 +158,9 @@ typedef struct {
 sc2_screen *sc2_open(void);                  // 0 when not run by a host
 int         sc2_tick(sc2_screen *screen);    // commit, sleep to next tick; 0 once closed
 void        sc2_wake(sc2_screen *screen);    // from any thread: an idle program runs one tick
-// (hole guest-run :tags core :sev gap :needs (guest-replace)) no sc2_run: a guest cannot hand the window to another guest and take it back once that one exits.
+// Set what follows the program's exit, and commit it; the program then exits as it likes.
+int         sc2_hand_off(sc2_screen *screen, const char *const *command);  // the host runs command in the window; 0 when it does not fit
+void        sc2_close_window(sc2_screen *screen);                          // the window closes and the host exits
 void        sc2_close(sc2_screen *screen);
 
 #ifdef __cplusplus

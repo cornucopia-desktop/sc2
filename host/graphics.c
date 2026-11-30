@@ -216,16 +216,20 @@ static bool commands_create(Graphics *graphics) {
         }, nullptr, &graphics->frame_done) == VK_SUCCESS;
 }
 
+static bool surface_create(Host *host) {
+    return vkCreateWaylandSurfaceKHR(host->graphics.instance, &(VkWaylandSurfaceCreateInfoKHR){
+            .sType = VK_STRUCTURE_TYPE_WAYLAND_SURFACE_CREATE_INFO_KHR,
+            .display = host->display,
+            .surface = host->window.surface,
+        }, nullptr, &host->graphics.surface) == VK_SUCCESS;
+}
+
 // The swapchain comes later, from graphics_resize, once the window has a size.
 bool graphics_open(Host *host) {
     Graphics *graphics = &host->graphics;
     if (!instance_create(graphics))
         return failed("cannot make a Vulkan 1.3 instance");
-    if (vkCreateWaylandSurfaceKHR(graphics->instance, &(VkWaylandSurfaceCreateInfoKHR){
-            .sType = VK_STRUCTURE_TYPE_WAYLAND_SURFACE_CREATE_INFO_KHR,
-            .display = host->display,
-            .surface = host->window.surface,
-        }, nullptr, &graphics->surface) != VK_SUCCESS)
+    if (!surface_create(host))
         return failed("cannot make a Vulkan surface for the window");
     if (!device_choose(graphics))
         return failed("no Vulkan 1.3 device can draw to the window");
@@ -265,6 +269,31 @@ void graphics_close(Graphics *graphics) {
         vkDestroySurfaceKHR(graphics->instance, graphics->surface, nullptr);
         vkDestroyInstance(graphics->instance, nullptr);
     }
+}
+
+// Before the window's wl_surface goes, which must outlive the Vulkan surface on it. The next
+// draw makes a swapchain on the surface graphics_surface_open makes.
+void graphics_surface_close(Graphics *graphics) {
+    vkDeviceWaitIdle(graphics->device);
+    swapchain_images_destroy(graphics);
+    vkDestroySwapchainKHR(graphics->device, graphics->swapchain, nullptr);
+    vkDestroySurfaceKHR(graphics->instance, graphics->surface, nullptr);
+    graphics->swapchain = VK_NULL_HANDLE;
+    graphics->surface = VK_NULL_HANDLE;
+    graphics->extent = (VkExtent2D){};
+}
+
+// On the window's new wl_surface, with the device and queue the first one chose.
+bool graphics_surface_open(Host *host) {
+    Graphics *graphics = &host->graphics;
+    VkBool32 presentable = VK_FALSE;
+    if (!surface_create(host))
+        return failed("cannot make a Vulkan surface for the window");
+    vkGetPhysicalDeviceSurfaceSupportKHR(graphics->physical_device, graphics->queue_family, graphics->surface,
+                                         &presentable);
+    if (!presentable || !format_choose(graphics))
+        return failed("the device cannot draw to the window's new surface");
+    return true;
 }
 
 // Remakes the swapchain at the window's size. Waits for the GPU, since it may still use the old images.

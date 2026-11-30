@@ -39,6 +39,24 @@ if [ -n "${WAYLAND_DISPLAY:-}" ]; then
         echo "ok   $mode"
     done
 
+    echo "sc2 hands its window from program to program: popup, window, popups, panel (one window, 8 s)"
+    "${CC:-clang}" -std=c99 -Wall -Wextra -I "$ROOT/include" "$ROOT/tests/hand_off.c" "$BUILD/libsc2.a" \
+        -o "$BUILD/hand_off"
+    status=0
+    timeout 60 "$BUILD/sc2" "$BUILD/hand_off" 0 || status=$?
+    if [ "$status" -ne 0 ]; then
+        echo "FAIL sc2 handing the window on: exit $status" >&2
+        exit 1
+    fi
+    echo "ok   hand-off"
+    status=0
+    timeout 20 "$BUILD/sc2" "$BUILD/hand_off" nowhere 2> /dev/null || status=$?
+    if [ "$status" -ne 127 ]; then
+        echo "FAIL sc2 handing off to a missing program: exit $status, not 127" >&2
+        exit 1
+    fi
+    echo "ok   hand-off to a missing program"
+
     echo "sc2 reads sc2.conf, follows its from, and reloads when that file changes (two more windows)"
     "${CC:-clang}" -std=c99 -Wall -Wextra -I "$ROOT/include" "$ROOT/tests/look.c" "$BUILD/libsc2.a" \
         -o "$BUILD/look"

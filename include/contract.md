@@ -78,9 +78,28 @@ The host shows no window until the first commit, so a compositor sees the first 
 
 ## Placement
 
-The program asks where it shows with `surface_kind`, read once, at the first commit, with
+The program asks where it shows with `surface_kind`, read at its first commit, with
 `surface_position`, `surface_columns`, `surface_rows` and `surface_close_on_leave`. Set them
 before the first tick.
+
+## Exit
+
+The window outlives the program. `exit_kind` in the program's last commit says what follows its
+exit:
+
+- `SC2_EXIT_RETURN` (0): back to the host's prompt.
+- `SC2_EXIT_HAND_OFF`: the host runs `exit_command` in the same window. It holds
+  `exit_command_length` bytes: at most `SC2_EXIT_WORD_CAPACITY` words, each ending in a 0, the
+  first the program, looked up in `PATH`. One that breaks this is a return.
+- `SC2_EXIT_CLOSE`: the window closes and the host exits.
+
+`sc2_hand_off` and `sc2_close_window` set these and commit; the program then exits as it likes.
+The next program starts as the first did: the host zeroes all but the header and drains both
+eventfds, so it sees no input, paste or output from the one before. It takes the host's working
+folder and environment, not the last program's. The host places the surface again at its first
+commit: the same role keeps the surface, and a panel or popup takes its new cells; another kind,
+or a panel or popup at another position or under another `app_id`, gets a new surface, which
+the compositor sees as a new window.
 
 - `SC2_SURFACE_WINDOW`: an ordinary window. The other fields are not read.
 - `SC2_SURFACE_PANEL`: runs the full length of one edge (`SC2_POSITION_TOP`, `_BOTTOM`, `_LEFT`

@@ -109,7 +109,7 @@ static bool events_create(Host *host) {
     return true;
 }
 
-// Runs before the GPU starts its threads: between fork and exec only async-signal-safe calls.
+// Between fork and exec only async-signal-safe calls, since the GPU may have started threads.
 static bool program_start(Host *host, char **command) {
     int inherited[] = {host->memory_file, host->commit_event, host->input_event};
     const char *names[] = {"SC2_SHARED_FD", "SC2_COMMIT_FD", "SC2_INPUT_FD"};
@@ -133,6 +133,78 @@ static bool program_start(Host *host, char **command) {
     if (host->program_exit < 0)
         return failed("cannot watch the program");
     return true;
+}
+
+// What the program's last whole commit asked to follow its exit. A hand-off's words go into
+// host->words; one that is malformed is a return.
+static uint8_t exit_take(Host *host) {
+    const sc2_screen *committed = host->committed;
+    uint16_t length;
+    uint8_t kind;
+    CommitRead read = commit_read_begin(host);
+    do {
+        kind = committed->exit_kind;
+        length = committed->exit_command_length;
+        memcpy(host->command, committed->exit_command, sizeof host->command);
+    } while (commit_read_retry(host, &read));
+    if (!read.whole || kind > SC2_EXIT_CLOSE)
+        return SC2_EXIT_RETURN;
+    if (kind != SC2_EXIT_HAND_OFF)
+        return kind;
+    uint32_t count = 0, at = 0;
+    bool ended = length > 0 && length <= sizeof host->command && host->command[length - 1] == 0;
+    while (ended && at < length && count < SC2_EXIT_WORD_CAPACITY) {
+        host->words[count++] = &host->command[at];
+        at += strlen(&host->command[at]) + 1;
+    }
+    host->words[count] = nullptr;
+    if (!ended || at != length || !host->words[0][0]) {
+        failed("the program's hand-off is malformed");
+        return SC2_EXIT_RETURN;
+    }
+    return SC2_EXIT_HAND_OFF;
+}
+
+static int program_reap(Host *host) {
+    int status = 0;
+    waitpid(host->program_id, &status, 0);
+    close(host->program_exit);
+    host->program_id = 0;
+    host->program_exit = -1;
+    if (WIFEXITED(status) && WEXITSTATUS(status) == 127)
+        failed("cannot run the program");
+    return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+}
+
+// The program in host->words takes the window, on memory zeroed as for the first program, so it
+// starts as that one did. Its surface is placed again at its first commit.
+static bool guest_next(Host *host) {
+    uint64_t count;
+    program_reap(host);
+    graphics_wait(&host->graphics);
+    buffer_destroy(&host->graphics, &host->drawing.pixels);  // the import pins the old pages
+    memset(host->drawing.copied_images, 0, sizeof host->drawing.copied_images);
+    int16_t mouse_column = host->incoming->mouse_column, mouse_row = host->incoming->mouse_row;
+
+    input_begin(host);
+    if (fallocate(host->memory_file, FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE, sizeof(sc2_header),
+                  sizeof(sc2_shared) - sizeof(sc2_header)) < 0)
+        memset(&host->shared->screen, 0, sizeof(sc2_shared) - sizeof(sc2_header));
+    host->incoming->mouse_node = SC2_MOUSE_OUTSIDE;
+    host->incoming->mouse_column = mouse_column;
+    host->incoming->mouse_row = mouse_row;
+    settings_update(host);
+    window_resize(host);
+    keyboard_restart(host);
+    clipboard_restart(host);
+    input_end(host);
+    read(host->commit_event, &count, sizeof count);
+    read(host->input_event, &count, sizeof count);
+
+    const char *slash = strrchr(host->words[0], '/');
+    host->window.file_name = slash ? slash + 1 : host->words[0];
+    host->window.placed = false;
+    return program_start(host, host->words);
 }
 
 // Vulkan's WSI reads the display too, so events may already sit in the queue: dispatch them
@@ -175,8 +247,7 @@ static bool host_run(Host *host) {
         if (waiting[1].revents && read(host->commit_event, &count, sizeof count) > 0 && commit_take(host, &commit)) {
             clipboard_serve(host, &commit);
             window_name(host, commit.title, commit.app_id);
-            // (hole guest-replace :tags window :sev gap) no guest_sequence, and the five surface fields are read once per host; v7 reads them again at the first commit after guest_sequence moves, and makes the surface and swapchain again when they differ.
-            placing = !host->window.named;
+            placing = !host->window.placed;
         }
         if (waiting[2].revents && read(host->repeat_timer, &count, sizeof count) > 0)
             keyboard_repeat(host);
@@ -188,7 +259,9 @@ static bool host_run(Host *host) {
             settings_reload(host);
         if (display_lost)
             return failed("lost the compositor");
-        if (waiting[3].revents || host->incoming->closed)
+        if (host->incoming->closed)
+            return true;
+        if (waiting[3].revents && !(exit_take(host) == SC2_EXIT_HAND_OFF && guest_next(host)))
             return true;
     }
 }
@@ -209,7 +282,6 @@ static void host_close(Host *host) {
 // The program learns of a close through closed. One that has not exited after the patience is killed,
 // so a program cannot keep its window from closing.
 static int program_wait(Host *host) {
-    int status = 0;
     if (host->program_id <= 0)
         return 1;
     input_begin(host);
@@ -218,16 +290,13 @@ static int program_wait(Host *host) {
     struct pollfd exited = {.fd = host->program_exit, .events = POLLIN};
     if (poll(&exited, 1, CLOSE_PATIENCE) <= 0)
         kill(host->program_id, SIGKILL);
-    waitpid(host->program_id, &status, 0);
-    if (WIFEXITED(status) && WEXITSTATUS(status) == 127)
-        failed("cannot run the program");
-    return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+    return program_reap(host);
 }
 
 int main(int argument_count, char **arguments) {
     int program = 1;
     if (argument_count <= program) {
-        // (hole prompt :tags core :sev gap :needs (guest-replace)) with no program sc2 prints usage; it should show its one-line prompt (host/prompt.c), run what is typed as the guest, and come back when the guest exits.
+        // (hole prompt :tags core :sev gap) with no program sc2 prints usage, and a program that exits with SC2_EXIT_RETURN closes the window; sc2 should show its one-line prompt (host/prompt.c) for both, and start what is typed through guest_next.
         fprintf(stderr, "usage: sc2 PROGRAM [ARGUMENT...]\n");
         return 2;
     }

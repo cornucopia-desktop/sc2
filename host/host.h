@@ -51,11 +51,13 @@ typedef struct {
     uint32_t width, height;                    // pixels: the surface size times the scale
     uint32_t requested_width, requested_height;  // from the last toplevel configure; 0 lets us choose
     const char *file_name;                     // of the program; the title while the program sets none
-    char     title[256], app_id[64];           // as last sent to the compositor
+    char     title[256], app_id[64];           // as last sent to the compositor; app_id is a layer's namespace
     uint32_t scale;                            // 120ths, from the compositor; font.scale is the one drawn
     bool     configured;                       // the first configure is acknowledged
+    struct wl_callback *frame_callback;        // 0 unless frame_pending
     bool     frame_pending;                    // a frame callback is outstanding
-    bool     named;                            // placed at the program's first commit, so rules see its app id
+    bool     named;                            // has a role, given at the first program's first commit, so rules see its app id
+    bool     placed;                           // the current program's first commit placed it
     uint16_t columns, rows;                    // a panel's or popup's cells, as placed
     uint8_t  kind;                             // SC2_SURFACE_, as placed
     uint8_t  position;                         // SC2_POSITION_, as placed
@@ -239,7 +241,9 @@ typedef struct {
     int         input_event;                   // eventfd; input_end writes it when input changed
     int         repeat_timer;                  // timerfd; keyboard arms it
     int         program_exit;                  // pidfd; readable once the program exits
-    pid_t       program_id;
+    pid_t       program_id;                    // 0 once reaped
+    char        command[SC2_EXIT_COMMAND_CAPACITY];  // the words of the last hand-off
+    char       *words[SC2_EXIT_WORD_CAPACITY + 1];   // into command, 0 ended
     uint32_t    input_serial;                  // of the last input event; copy needs it
     int32_t     zoom_steps;                    // from the settings' font_size, by the reserved zoom keys
 
@@ -313,6 +317,7 @@ void scale_detach(Host *host);
 void keyboard_attach(Host *host);
 void keyboard_detach(Host *host);
 void keyboard_repeat(Host *host);
+void keyboard_restart(Host *host);
 void text_append(Host *host, uint32_t codepoint);
 
 // pointer.c
@@ -329,6 +334,7 @@ void   clipboard_detach(Host *host);
 void   clipboard_serve(Host *host, const Commit *commit);
 size_t clipboard_poll(const Host *host, struct pollfd *waiting);
 void   clipboard_transfer(Host *host);
+void   clipboard_restart(Host *host);
 
 // settings.c
 void settings_open(Host *host);
@@ -349,6 +355,8 @@ uint8_t  node_at(const Placement placements[NODE_COUNT], int32_t column, int32_t
 // graphics.c
 bool graphics_open(Host *host);
 void graphics_close(Graphics *graphics);
+void graphics_surface_close(Graphics *graphics);
+bool graphics_surface_open(Host *host);
 bool graphics_resize(Graphics *graphics, uint32_t width, uint32_t height);
 void graphics_wait(Graphics *graphics);
 bool graphics_present(Graphics *graphics, VkDeviceAddress frame);

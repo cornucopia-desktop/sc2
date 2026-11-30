@@ -139,6 +139,7 @@ static void layer_open(Host *host, const char *app_id) {
         host->globals.layer_shell, window->surface, nullptr,
         panel ? ZWLR_LAYER_SHELL_V1_LAYER_TOP : ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY,
         app_id[0] ? app_id : window->file_name);
+    snprintf(window->app_id, sizeof window->app_id, "%s", app_id[0] ? app_id : window->file_name);
     zwlr_layer_surface_v1_add_listener(window->layer_surface, &layer_surface_listener, host);
     zwlr_layer_surface_v1_set_anchor(window->layer_surface, anchors);
     zwlr_layer_surface_v1_set_keyboard_interactivity(window->layer_surface,
@@ -162,32 +163,80 @@ void window_fit(Host *host) {
     wl_surface_commit(window->surface);
 }
 
-// Gives the surface its role, as the program's first commit asks, in the font it asked for.
+// A layer's position and namespace are fixed when it is made; its cells are not.
+static bool role_differs(const Host *host, uint8_t kind, const Commit *commit) {
+    const Window *window = &host->window;
+    const char *name_space = commit->app_id[0] ? commit->app_id : window->file_name;
+    return kind != window->kind
+        || (kind != SC2_SURFACE_WINDOW
+            && (commit->surface_position != window->position || strncmp(name_space, window->app_id, sizeof window->app_id - 1) != 0));
+}
+
+static void surface_destroy(Window *window) {
+    if (window->frame_callback)
+        wl_callback_destroy(window->frame_callback);
+    if (window->layer_surface)
+        zwlr_layer_surface_v1_destroy(window->layer_surface);
+    if (window->toplevel)
+        xdg_toplevel_destroy(window->toplevel);
+    if (window->shell_surface)
+        xdg_surface_destroy(window->shell_surface);
+    if (window->surface)
+        wl_surface_destroy(window->surface);
+}
+
+// Wayland gives a surface its role for life, so another role needs another surface, and Vulkan
+// another swapchain on it. The compositor sees a new window.
+static bool surface_replace(Host *host) {
+    Window *window = &host->window;
+    graphics_surface_close(&host->graphics);
+    scale_detach(host);
+    surface_destroy(window);
+    *window = (Window){.file_name = window->file_name, .scale = window->scale};
+    window->surface = wl_compositor_create_surface(host->globals.compositor);
+    scale_attach(host);
+    return graphics_surface_open(host);
+}
+
+// Gives the surface its role as a guest's first commit asks. A later guest that asks for the same
+// role keeps the surface, and a panel or popup takes its new cells.
 void window_place(Host *host, const Commit *commit) {
     Window *window = &host->window;
     if (!draw_font_apply(host))
         return;
-    window->kind = kind_choose(host, commit);
-    window->position = commit->surface_position;
-    window->close_on_leave = window->kind == SC2_SURFACE_POPUP && commit->surface_close_on_leave == 1;
-    window->columns = commit->surface_columns;
-    window->rows = commit->surface_rows;
-    window->named = true;
-    if (window->kind != SC2_SURFACE_WINDOW) {
-        layer_open(host, commit->app_id);
-        window_fit(host);
+    uint8_t kind = kind_choose(host, commit);
+    bool keep = window->named && !role_differs(host, kind, commit);
+    if (window->named && !keep && !surface_replace(host)) {
+        input_begin(host);
+        host->incoming->closed = 1;
+        input_end(host);
         return;
     }
-    window->surface_width = surface_units(host, host->settings.window_columns * host->font.cell_width);
-    window->surface_height = surface_units(host, host->settings.window_rows * host->font.cell_height);
-    toplevel_open(host);
-    window_name(host, commit->title, commit->app_id);
-    wl_surface_commit(window->surface);
+    window->kind = kind;
+    window->position = commit->surface_position;
+    window->close_on_leave = kind == SC2_SURFACE_POPUP && commit->surface_close_on_leave == 1;
+    window->columns = commit->surface_columns;
+    window->rows = commit->surface_rows;
+    window->placed = true;
+    window->named = true;
+    if (keep)
+        window_fit(host);
+    else if (kind != SC2_SURFACE_WINDOW) {
+        layer_open(host, commit->app_id);
+        window_fit(host);
+    } else {
+        window->surface_width = surface_units(host, host->settings.window_columns * host->font.cell_width);
+        window->surface_height = surface_units(host, host->settings.window_rows * host->font.cell_height);
+        toplevel_open(host);
+        window_name(host, commit->title, commit->app_id);
+        wl_surface_commit(window->surface);
+    }
 }
 
 static void frame_done(void *data, struct wl_callback *callback, uint32_t) {
     Host *host = data;
     wl_callback_destroy(callback);
+    host->window.frame_callback = nullptr;
     host->window.frame_pending = false;
 }
 
@@ -209,16 +258,8 @@ bool window_open(Host *host, const char *file_name) {
 }
 
 void window_close(Host *host) {
-    Window *window = &host->window;
     scale_detach(host);
-    if (window->layer_surface)
-        zwlr_layer_surface_v1_destroy(window->layer_surface);
-    if (window->toplevel)
-        xdg_toplevel_destroy(window->toplevel);
-    if (window->shell_surface)
-        xdg_surface_destroy(window->shell_surface);
-    if (window->surface)
-        wl_surface_destroy(window->surface);
+    surface_destroy(&host->window);
 }
 
 // Pixels and grid from the surface size and the scale; the viewport shows the pixels at surface size.
@@ -295,7 +336,7 @@ void window_name(Host *host, const char *title, const char *app_id) {
 
 // The compositor answers when it wants the next frame. The next present carries the request.
 void window_request_frame(Host *host) {
-    struct wl_callback *callback = wl_surface_frame(host->window.surface);
-    wl_callback_add_listener(callback, &frame_listener, host);
+    host->window.frame_callback = wl_surface_frame(host->window.surface);
+    wl_callback_add_listener(host->window.frame_callback, &frame_listener, host);
     host->window.frame_pending = true;
 }

@@ -44,6 +44,17 @@ static int data_type_find(uint16_t types, uint8_t wanted) {
     return -1;
 }
 
+static void receive_close(Receive *receive, bool arrived) {
+    if (receive->pipe >= 0)
+        close(receive->pipe);
+    if (receive->dropped) {
+        if (arrived && wl_data_offer_get_version(receive->dropped) >= 3)
+            wl_data_offer_finish(receive->dropped);
+        wl_data_offer_destroy(receive->dropped);
+    }
+    *receive = (Receive){};
+}
+
 // Every request and every drop gets one answer: the bytes, or none when the read failed.
 static void receive_end(Host *host, bool arrived) {
     Clipboard *clipboard = &host->clipboard;
@@ -61,15 +72,7 @@ static void receive_end(Host *host, bool arrived) {
         incoming->drop_node = receive->drop_node;
     }
     incoming->paste_sequence++;
-
-    if (receive->pipe >= 0)
-        close(receive->pipe);
-    if (receive->dropped) {
-        if (arrived && wl_data_offer_get_version(receive->dropped) >= 3)
-            wl_data_offer_finish(receive->dropped);
-        wl_data_offer_destroy(receive->dropped);
-    }
-    *receive = (Receive){};
+    receive_close(receive, arrived);
 }
 
 // Reads one row of offer into received. A read still running is answered empty first.
@@ -345,6 +348,18 @@ void clipboard_serve(Host *host, const Commit *commit) {
         if (copy_take(host, &copy_data))
             copy_offer(host, copy_data);
     }
+}
+
+// Inside an input section, for a new program on zeroed memory. A paste in flight is dropped, since
+// the program that asked is gone; the serve trackers match the zeroed commit, and the clipboard's
+// types show again. The copy stays offered, as a terminal's does once its program exits.
+void clipboard_restart(Host *host) {
+    Clipboard *clipboard = &host->clipboard;
+    if (clipboard->receive.active)
+        receive_close(&clipboard->receive, false);
+    clipboard->paste_request = 0;
+    clipboard->copy_sequence = 0;
+    host->incoming->paste_offered = data_bits(clipboard->selection_types);
 }
 
 size_t clipboard_poll(const Host *host, struct pollfd *waiting) {

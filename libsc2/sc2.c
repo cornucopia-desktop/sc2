@@ -206,6 +206,32 @@ int sc2_tick(sc2_screen *screen) {
 }
 
 [[gnu::visibility("default")]]
+int sc2_hand_off(sc2_screen *screen, const char *const *command) {
+    if (!program.shared || screen != &program.shared->screen || !command[0] || !command[0][0])
+        return 0;
+    size_t length = 0, words = 0;
+    for (; command[words]; words++) {
+        size_t size = strlen(command[words]) + 1;
+        if (words == SC2_EXIT_WORD_CAPACITY || length + size > SC2_EXIT_COMMAND_CAPACITY)
+            return 0;
+        memcpy(&screen->exit_command[length], command[words], size);
+        length += size;
+    }
+    screen->exit_command_length = (uint16_t)length;
+    screen->exit_kind = SC2_EXIT_HAND_OFF;
+    tick_publish();
+    return 1;
+}
+
+[[gnu::visibility("default")]]
+void sc2_close_window(sc2_screen *screen) {
+    if (!program.shared || screen != &program.shared->screen)
+        return;
+    screen->exit_kind = SC2_EXIT_CLOSE;
+    tick_publish();
+}
+
+[[gnu::visibility("default")]]
 void sc2_wake(sc2_screen *screen) {
     if (!program.shared || screen != &program.shared->screen)
         return;
