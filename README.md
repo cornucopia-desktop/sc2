@@ -68,9 +68,9 @@ the clipboard and zoom, and `image` covers pixel nodes and dragging.
 
 The host owns the font, size and colors; programs follow them. Ctrl+=, Ctrl+- and
 Ctrl+0 zoom, and Ctrl+Shift+Q ends the program; programs never see these keys.
-Edit `host/settings.c` for the font, size, colors and cursor, then rebuild. The default font is
-`/usr/share/fonts/TTF/DejaVuSansMono.ttf`, and sc2 stops with an error if it
-is missing.
+sc2 reads `~/.config/sc2/sc2.conf`, and reads it again when it changes. `examples/sc2.conf`
+lists every value with its default. Without the file sc2 uses those defaults, and the default
+font is `/usr/share/fonts/TTF/DejaVuSansMono.ttf`; sc2 stops with an error if that is missing.
 
 ## Tests
 

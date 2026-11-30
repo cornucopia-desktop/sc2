@@ -135,12 +135,15 @@ typedef struct {
     uint8_t  wheel_rows;                       // rows per wheel notch
 } Settings;
 
+enum { WATCH_CAPACITY = 16 };
+
 typedef struct {
-    char     path[256];                        // the scheme last read
-    struct timespec changed;                   // the file's modification time at the last read
-    uint32_t palette[16];                      // RGBA, base16 order
-    bool     read;                             // palette holds the file's colors
-} Scheme;  // base16 colors, which replace the settings' palette
+    Settings settings;                         // as read, before any zoom
+    int      notify;                           // inotify; readable when a watched file changed
+    int      watches[WATCH_CAPACITY];          // per file read, a watch on its folder
+    char     names[WATCH_CAPACITY][256];       // the file's name in that folder
+    uint32_t watch_count;
+} Config;  // sc2.conf, and the files it takes from
 
 typedef struct {
     VkBuffer        buffer;
@@ -198,6 +201,7 @@ typedef struct {
     Buffer   pixels;                           // pixels from 0 to the last byte drawn: imported, or a copy
     CopiedImage copied_images[NODE_COUNT];  // copy only; all zero after the copy grows
     uint32_t drawn_sequence;                   // commit_sequence of the commit last drawn
+    uint32_t drawn_background;                 // palette[0] of the frame last built
     uint32_t frame_number;                     // of the last frame built
 } Drawing;
 
@@ -251,7 +255,7 @@ typedef struct {
     Atlas     atlas;
     Drawing   drawing;
     Settings  settings;                        // changed only in settings_update
-    Scheme    scheme;
+    Config    config;
     Placement placements[NODE_COUNT];       // drawn nodes, flattened
 } Host;
 
@@ -327,12 +331,15 @@ size_t clipboard_poll(const Host *host, struct pollfd *waiting);
 void   clipboard_transfer(Host *host);
 
 // settings.c
+void settings_open(Host *host);
+void settings_close(Host *host);
+void settings_reload(Host *host);
 void settings_update(Host *host);
 void settings_zoom(Host *host, int32_t steps);
 void settings_zoom_reset(Host *host);
 
 // scheme.c
-void scheme_take(Host *host, const char *path);
+bool scheme_read(const char *path, uint32_t palette[16]);
 
 
 // flatten.c

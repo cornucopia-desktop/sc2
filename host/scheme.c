@@ -15,7 +15,7 @@ static int digit_value(char character) {
 }
 
 // Each color is a line `base0X: "#rrggbb"`, anywhere in the file; indent, quotes and # are optional.
-static bool scheme_read(const char *path, uint32_t palette[16]) {
+static bool colors_read(const char *path, uint32_t palette[16]) {
     FILE *stream = fopen(path, "r");
     if (!stream)
         return false;
@@ -43,19 +43,9 @@ static bool scheme_read(const char *path, uint32_t palette[16]) {
     return true;
 }
 
-// Reads the scheme at path when it is another file, or the file changed since the last read.
-// settings_update applies it at the next draw.
-void scheme_take(Host *host, const char *path) {
-    Scheme     *scheme = &host->scheme;
-    struct stat status = {};
-    stat(path, &status);
-    if (strcmp(path, scheme->path) == 0 && status.st_mtim.tv_sec == scheme->changed.tv_sec
-        && status.st_mtim.tv_nsec == scheme->changed.tv_nsec)
-        return;
-    memcpy(scheme->path, path, sizeof scheme->path);
-    scheme->changed = status.st_mtim;
-    scheme->read = S_ISREG(status.st_mode) && status.st_size <= SCHEME_SIZE_LIMIT
-                && scheme_read(path, scheme->palette);
-    if (path[0] && !scheme->read)
-        fprintf(stderr, "sc2: %s is not a readable base16 scheme; using the built-in colors\n", path);
+// false, and palette left as it was, unless path is a file under the limit with all 16 colors.
+bool scheme_read(const char *path, uint32_t palette[16]) {
+    struct stat status;
+    return stat(path, &status) == 0 && S_ISREG(status.st_mode) && status.st_size <= SCHEME_SIZE_LIMIT
+        && colors_read(path, palette);
 }

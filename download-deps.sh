@@ -40,3 +40,7 @@ fetch freetype "https://gitlab.freedesktop.org/freetype/freetype.git" \
 echo "==> wlr-protocols (layer-shell, pinned 2026-11-13)"
 fetch wlr-protocols "https://gitlab.freedesktop.org/wlroots/wlr-protocols.git" \
     "1106a4a1c57562ddd438c547da4c0d6dc150d624"
+
+echo "==> forms (libforms, for sc2.conf; pinned 2026-11-29)"
+fetch forms "https://github.com/cornucopia-desktop/forms.git" \
+    "4c1174659513c76885aea1af28f8c8a0db9dc6b8"

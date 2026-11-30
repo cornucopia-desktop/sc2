@@ -152,13 +152,14 @@ static bool host_run(Host *host) {
         input_end(host);
         wl_display_flush(display);
 
-        struct pollfd waiting[4 + CLIPBOARD_PIPE_CAPACITY] = {
+        struct pollfd waiting[5 + CLIPBOARD_PIPE_CAPACITY] = {
             {.fd = wl_display_get_fd(display), .events = POLLIN},
             {.fd = host->commit_event, .events = POLLIN},
             {.fd = host->repeat_timer, .events = POLLIN},
             {.fd = host->program_exit, .events = POLLIN},
+            {.fd = host->config.notify, .events = POLLIN},  // -1 is skipped
         };
-        poll(waiting, 4 + clipboard_poll(host, &waiting[4]), -1);
+        poll(waiting, 5 + clipboard_poll(host, &waiting[5]), -1);
         bool display_lost = false;
         if (waiting[0].revents)
             display_lost = wl_display_read_events(display) < 0;
@@ -183,6 +184,8 @@ static bool host_run(Host *host) {
         input_end(host);
         if (placing)
             window_place(host, &commit);
+        if (waiting[4].revents)
+            settings_reload(host);
         if (display_lost)
             return failed("lost the compositor");
         if (waiting[3].revents || host->incoming->closed)
@@ -198,6 +201,7 @@ static void host_close(Host *host) {
     font_close(&host->font);
     window_close(host);
     wayland_disconnect(host);
+    settings_close(host);
     if (host->shared)
         munmap(host->shared, sizeof(sc2_shared));
 }
@@ -232,7 +236,7 @@ int main(int argument_count, char **arguments) {
     host.window.scale = 120;
     bool started = shared_create(&host);
     if (started)
-        settings_update(&host);
+        settings_open(&host);
     started = started
         && events_create(&host)
         && wayland_connect(&host)

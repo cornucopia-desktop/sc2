@@ -9,6 +9,7 @@ ROOT="$(cd "$(dirname "$0")" && pwd)"
 BUILD="$ROOT/build"
 PROTOCOLS="$ROOT/vendor"
 FREETYPE="$ROOT/vendor/freetype"
+FORMS="$ROOT/vendor/forms/libforms/src"
 CC=${CC:-clang}
 PACKAGES=(wayland-client wayland-cursor xkbcommon vulkan)
 
@@ -71,13 +72,13 @@ build_library() {
     "$CC" -shared -Wl,--no-undefined -o "$BUILD/libsc2.so" "$BUILD/libsc2.o"
 }
 
-# The reference host, with FreeType built in from the modules in host/freetype_modules.h.
+# The reference host, with FreeType built in from the modules in host/freetype_modules.h, and libforms.
 build_host() {
     mkdir -p "$BUILD/objects/host"
     local objects=() source file
-    for source in "$ROOT"/host/*.c "$BUILD"/gen/*.c; do
+    for source in "$ROOT"/host/*.c "$BUILD"/gen/*.c "$FORMS/forms.c"; do
         compile "$source" -std=c23 -D_GNU_SOURCE -Wall -Wextra "$@" \
-            -I "$ROOT/include" -I "$ROOT/libsc2" -I "$BUILD/gen" -I "$FREETYPE/include" --embed-dir="$BUILD/gen" \
+            -I "$ROOT/include" -I "$ROOT/libsc2" -I "$BUILD/gen" -I "$FREETYPE/include" -I "$FORMS" --embed-dir="$BUILD/gen" \
             $(pkg-config --cflags "${PACKAGES[@]}")
     done
     for file in "${FREETYPE_FILES[@]}"; do

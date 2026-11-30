@@ -38,6 +38,43 @@ if [ -n "${WAYLAND_DISPLAY:-}" ]; then
         fi
         echo "ok   $mode"
     done
+
+    echo "sc2 reads sc2.conf, follows its from, and reloads when that file changes (two more windows)"
+    "${CC:-clang}" -std=c99 -Wall -Wextra -I "$ROOT/include" "$ROOT/tests/look.c" "$BUILD/libsc2.a" \
+        -o "$BUILD/look"
+    config="$(mktemp -d)"
+    trap 'rm -rf "$config"' EXIT
+    mkdir "$config/sc2"
+    scheme() { for digit in 0 1 2 3 4 5 6 7 8 9 a b c d e f; do echo "base0$digit: \"$1\""; done; }
+    scheme 112233 > "$config/one.yaml"
+    scheme 445566 > "$config/two.yaml"
+    echo "(look :theme \"$config/one.yaml\")" > "$config/global.conf"
+    echo "(look :theme (from \"$config/global.conf\" :theme) :cells 24)" > "$config/sc2/sc2.conf"
+    XDG_CONFIG_HOME="$config" timeout 20 "$BUILD/sc2" "$BUILD/look" change > "$config/seen" &
+    running=$!
+    for _ in $(seq 100); do [ -s "$config/seen" ] && break; sleep 0.1; done
+    echo "(look :theme \"$config/two.yaml\")" > "$config/global.conf.new"
+    mv "$config/global.conf.new" "$config/global.conf"  # as an editor saves
+    status=0
+    wait "$running" || status=$?
+    if [ "$status" -ne 0 ] || [ "$(cat "$config/seen")" != "$(printf '112233ff\n445566ff')" ]; then
+        echo "FAIL sc2.conf reload: exit $status, saw $(tr '\n' ' ' < "$config/seen")" >&2
+        exit 1
+    fi
+    echo "ok   reload"
+
+    echo "sc2 runs on its defaults when sc2.conf is broken"
+    for broken in '(look :theme' \
+        '(look :font "/nowhere.ttf" :cells big :theme "/nowhere.yaml") (window :columns -3) (mouse :cursor-theme (a b))'; do
+        echo "$broken" > "$config/sc2/sc2.conf"
+        status=0
+        XDG_CONFIG_HOME="$config" timeout 20 "$BUILD/sc2" "$BUILD/look" once > "$config/seen" 2> /dev/null || status=$?
+        if [ "$status" -ne 0 ] || [ "$(cat "$config/seen")" != 181818ff ]; then
+            echo "FAIL sc2 with sc2.conf $broken: exit $status, saw $(cat "$config/seen")" >&2
+            exit 1
+        fi
+    done
+    echo "ok   broken"
 else
     echo "skipped sc2 against programs that break the contract: needs a Wayland session"
 fi

@@ -114,6 +114,7 @@ static bool frame_build(Host *host) {
     frame->styles = drawing->styles.address;
     memcpy(drawing->styles.mapped, committed->styles, sizeof committed->styles);
     frame->background = host->settings.palette[0];
+    host->drawing.drawn_background = frame->background;
     frame->cell_width = font->cell_width;
     frame->cell_height = font->cell_height;
     frame->underline_top = font->underline_top;
@@ -207,7 +208,7 @@ void draw_close(Host *host) {
 }
 
 // Due when the compositor wants a frame and something changed: a commit, the scale, the window
-// size, a zoom, or glyphs the last frame missed, now in the atlas.
+// size, a zoom, a new background, or glyphs the last frame missed, now in the atlas.
 bool draw_due(Host *host) {
     const Window *window = &host->window;
     const VkExtent2D extent = host->graphics.extent;
@@ -216,6 +217,7 @@ bool draw_due(Host *host) {
     return sequence_read_begin(&host->shared->header.commit_sequence) != host->drawing.drawn_sequence
         || !font_matches(&host->font, host->settings.font_path, host->settings.font_size, window->scale)
         || extent.width != window->width || extent.height != window->height
+        || host->drawing.drawn_background != host->settings.palette[0]
         || atlas_fill_misses(host);
 }
 
