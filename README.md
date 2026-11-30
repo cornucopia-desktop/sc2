@@ -30,6 +30,9 @@ build/sc2 build/examples/hello
 build/sc2 build/examples/image
 ```
 
+`sc2 --install` puts sc2 in `~/.local/bin` and `--uninstall` takes it and `~/.config/sc2` out;
+`--license` prints its license and those of what it has built in, and `--readme` this file.
+
 `sc2 [PROGRAM [ARGUMENT...]]` starts the program and shows it in a window, panel
 or popup as the program asks (`include/contract.md`, "Placement"). The window
 outlives it, as a terminal outlives what runs in it. A program can hand the

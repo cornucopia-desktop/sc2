@@ -48,6 +48,24 @@ compile_shaders() {
     done
 }
 
+# build/gen/NOTICES, what sc2 --license prints: sc2's license and source, then each built-in library's.
+write_notices() {
+    mkdir -p "$BUILD/gen"
+    entry() { printf '\n== %s ==\n\n' "$1"; }
+    {
+        printf 'sc2: free software under the GNU General Public License, version 3, whose text is at the end.\n'
+        printf 'The source, with every library below, is at https://github.com/cornucopia-desktop/sc2 at the\n'
+        printf 'release tag this binary came from; ./download-deps.sh there fetches the libraries at their pins.\n'
+        printf '\nBuilt in, each under its own license:\n'
+        entry "FreeType, under the FreeType License"; cat "$FREETYPE/docs/FTL.TXT"
+        entry "Go Mono, the built-in font, under a BSD license"; cat "$ROOT/host/fonts/LICENSE"
+        entry "wayland-protocols, under the MIT License"; cat "$PROTOCOLS/wayland-protocols/COPYING"
+        entry "wlr-layer-shell, from wlr-protocols"
+        sed -n '/<copyright>/,/<\/copyright>/{/copyright>/d;s/^    //;p}' "$PROTOCOLS/wlr-protocols/unstable/wlr-layer-shell-unstable-v1.xml"
+        entry "GNU General Public License, version 3"; cat "$ROOT/LICENSE"
+    } >"$BUILD/gen/NOTICES"
+}
+
 # compile SOURCE FLAGS...: one object into build/objects, added to objects.
 compile() {
     local source="$1" object
@@ -139,7 +157,7 @@ done
 if [ "$public" = 1 ]; then
     publish
 elif [ "$mode" = debug ]; then
-    generate_protocols; compile_shaders; build_library -g -O0; build_host -g -O0; build_examples -g -O0
+    generate_protocols; compile_shaders; write_notices; build_library -g -O0; build_host -g -O0; build_examples -g -O0
 else
-    generate_protocols; compile_shaders; build_library -O2; build_host -O2; build_examples -O2
+    generate_protocols; compile_shaders; write_notices; build_library -O2; build_host -O2; build_examples -O2
 fi

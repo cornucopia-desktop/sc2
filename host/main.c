@@ -352,7 +352,18 @@ static int program_wait(Host *host) {
 
 // sc2 [PROGRAM [ARGUMENT...]]: PROGRAM is the first guest; without it, the prompt is.
 // sc2 --install and sc2 --uninstall put sc2 in ~/.local/bin and take it out.
+static const char notices[] = {  // build.sh writes it
+#embed "NOTICES"
+    , 0};
+static const char readme[] = {
+#embed "../README.md"
+    , 0};
+
 int main(int argument_count, char **arguments) {
+    if (argument_count == 2 && strcmp(arguments[1], "--license") == 0)
+        return fputs(notices, stdout) == EOF;
+    if (argument_count == 2 && strcmp(arguments[1], "--readme") == 0)
+        return fputs(readme, stdout) == EOF;
     if (argument_count == 2 && strcmp(arguments[1], "--install") == 0)
         return install();
     if (argument_count == 2 && strcmp(arguments[1], "--uninstall") == 0)
