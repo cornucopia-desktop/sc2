@@ -358,6 +358,10 @@ size_t clipboard_poll(const Host *host, struct pollfd *waiting);
 void   clipboard_transfer(Host *host);
 void   clipboard_restart(Host *host);
 
+// install.c
+int install(void);
+int uninstall(void);
+
 // settings.c
 void settings_open(Host *host);
 void settings_close(Host *host);

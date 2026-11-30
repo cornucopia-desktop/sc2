@@ -351,9 +351,13 @@ static int program_wait(Host *host) {
 }
 
 // sc2 [PROGRAM [ARGUMENT...]]: PROGRAM is the first guest; without it, the prompt is.
+// sc2 --install and sc2 --uninstall put sc2 in ~/.local/bin and take it out.
 int main(int argument_count, char **arguments) {
+    if (argument_count == 2 && strcmp(arguments[1], "--install") == 0)
+        return install();
+    if (argument_count == 2 && strcmp(arguments[1], "--uninstall") == 0)
+        return uninstall();
     signal(SIGPIPE, SIG_IGN);  // a closed clipboard pipe fails with EPIPE instead
-    // (hole sc2-install :tags core :sev gap) sc2 --install runs "--install" as a guest; nothing writes sc2 into ~/.local/bin or removes it, so a standalone figer or pearuser has no sc2 to run under.
     char **command = argument_count > 1 ? arguments + 1 : nullptr;
     const char *slash = command ? strrchr(command[0], '/') : nullptr;
     host.window.scale = 120;
