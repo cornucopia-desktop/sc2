@@ -56,6 +56,8 @@ enum {
 enum { SC2_MOUSE_OUTSIDE = 255 };  // mouse_node when the mouse is not over the window
 
 enum { SC2_SURFACE_WINDOW, SC2_SURFACE_PANEL, SC2_SURFACE_POPUP };
+// SC2_FONT_BUILT_IN is the Go Mono in sc2's host/fonts, which has no path.
+enum { SC2_FONT_FILE, SC2_FONT_BUILT_IN };
 // surface_position: a panel takes an edge; a popup takes any
 enum {
     SC2_POSITION_CENTER, SC2_POSITION_TOP, SC2_POSITION_BOTTOM, SC2_POSITION_LEFT, SC2_POSITION_RIGHT,
@@ -85,8 +87,7 @@ typedef struct {
     // written by host, copied in at each tick
     uint32_t text[SC2_TEXT_CAPACITY];
     uint8_t  key_transitions[512];           // by scancode; odd means held
-    // (hole font-kind-to-guests :tags text :sev gap :needs font-fallback-chain) the built-in font has no path, and an empty one would stand in for it; a field should say whether the host draws a file's font or its built-in one.
-    char     host_font_path[256];            // the host's font file, ends at the first 0, for glyphs drawn as images
+    char     host_font_path[256];            // SC2_FONT_FILE's file, ends at the first 0, for glyphs drawn as images
     uint32_t composition[32];                // input method preview
     uint32_t host_palette[16];               // the host's colors, RGBA, base16 order, to build styles from
     uint8_t  mouse_transitions[8];
@@ -105,6 +106,7 @@ typedef struct {
     uint8_t  paste_source;                   // SC2_PASTE_CLIPBOARD or SC2_PASTE_DROP
     uint8_t  paste_data;                     // one SC2_DATA_ bit
     uint8_t  closed;
+    uint8_t  host_font_kind;                 // SC2_FONT_
 
     // written by program, copied out at each tick
     sc2_style styles[SC2_STYLE_CAPACITY];
@@ -139,7 +141,7 @@ typedef struct {
 // SC2_SHARED_FD, a memfd holding sc2_shared; SC2_COMMIT_FD, an eventfd the program writes after
 // each commit; SC2_INPUT_FD, an eventfd the host writes after input changes.
 
-enum { SC2_MAGIC = 0x322a6373, SC2_VERSION = 8 };  // magic is "sc*2" in memory
+enum { SC2_MAGIC = 0x322a6373, SC2_VERSION = 9 };  // magic is "sc*2" in memory
 
 // A region's sequence is odd while its writer writes it. A reader that saw an odd or changed
 // sequence across its read saw a torn region, and reads again.

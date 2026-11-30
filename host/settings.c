@@ -13,25 +13,13 @@ enum { FONT_SIZE_LOWEST = 6, FONT_SIZE_HIGHEST = 200, ZOOM_STEP = 2 };  // pixel
 
 static const char config_path[] = "~/.config/sc2/sc2.conf";
 
-// DejaVu Sans Mono where Void and Arch, Debian, Fedora, openSUSE and Alpine put it.
-// (hole font-fallback-chain :tags text :sev gap) with no :font, sc2 takes the first of these that exists; it should take :font, else a built-in Go Mono cut to printable ASCII (13 KB, BSD-3), so sc2 always starts, and these paths go. Falling back says so once, naming the config to edit: "sc2: no font at PATH, so the built-in Go Mono; set :font in ~/.config/sc2/sc2.conf". oranger links this font.c and takes the same fallback.
-static const char *const default_fonts[] = {
-    "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
-    "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
-    "/usr/share/fonts/dejavu-sans-mono-fonts/DejaVuSansMono.ttf",
-    "/usr/share/fonts/truetype/DejaVuSansMono.ttf",
-    "/usr/share/fonts/dejavu/DejaVuSansMono.ttf",
-};
-
-// What sc2 uses for anything sc2.conf leaves out; the font is the first of default_fonts there.
-// sc2 stops when none is.
+// What sc2 uses for anything sc2.conf leaves out.
 static const Settings defaults = {
-    .font_path = "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
+    .font = {.kind = FONT_BUILT_IN},
     .font_size = 20,
-    // (hole built-in-gruvbox :tags config :sev gap) base16 default dark; it should be gruvbox-dark, as oranger's built-in scheme, and a :theme file that is missing should fall back quietly, only one that does not parse being said.
-    .palette = {  // base16 default dark
-        0x181818ff, 0x282828ff, 0x383838ff, 0x585858ff, 0xb8b8b8ff, 0xd8d8d8ff, 0xe8e8e8ff, 0xf8f8f8ff,
-        0xab4642ff, 0xdc9656ff, 0xf7ca88ff, 0xa1b56cff, 0x86c1b9ff, 0x7cafc2ff, 0xba8bafff, 0xa16946ff,
+    .palette = {  // base16 gruvbox dark, as oranger's built-in scheme
+        0x282828ff, 0x3c3836ff, 0x504945ff, 0x665c54ff, 0x928374ff, 0xebdbb2ff, 0xfbf1c7ff, 0xf9f5d7ff,
+        0xcc241dff, 0xd65d0eff, 0xd79921ff, 0x98971aff, 0x689d6aff, 0x458588ff, 0xb16286ff, 0x9d0006ff,
     },
     .window_columns = 80,
     .window_rows = 24,
@@ -82,11 +70,27 @@ static int64_t number_read(forms_file *file, const forms_value *form, const char
     return number;
 }
 
-static bool font_usable(const char *path, uint32_t size) {
+static bool font_usable(const FontSource *source, uint32_t size) {
     Font font = {};
-    bool loaded = font_load(&font, path, size, 120);
+    bool loaded = font_load(&font, source, size, 120);
     font_close(&font);
     return loaded;
+}
+
+// A font file that will not load keeps the font before it, which at start is the built-in one.
+static void font_take(Config *config, Settings *settings) {
+    const FontSource *previous = &config->settings.font;
+    bool changed = !config->read_once || !font_source_same(&settings->font, previous);
+    if (settings->font.kind == FONT_FILE && changed && !font_usable(&settings->font, settings->font_size)) {
+        if (previous->kind == FONT_FILE)
+            fprintf(stderr, "sc2: %s is not a usable font; keeping %s\n", settings->font.path, previous->path);
+        else
+            fprintf(stderr, "sc2: no usable font at %s, so the built-in Go Mono; set :font in %s\n",
+                    settings->font.path, config_path);
+        settings->font = *previous;
+    } else if (settings->font.kind == FONT_BUILT_IN && changed) {
+        fprintf(stderr, "sc2: no :font, so the built-in Go Mono; set :font in %s\n", config_path);
+    }
 }
 
 // On the file's folder, so an editor that replaces the file is seen too.
@@ -116,33 +120,24 @@ static void watches_set(Config *config, const forms_file *file, const char *them
         watch_add(config, theme);
 }
 
-static Settings defaults_found(void) {
-    Settings settings = defaults;
-    for (size_t index = 0; index < sizeof default_fonts / sizeof default_fonts[0]; index++) {
-        if (access(default_fonts[index], R_OK) == 0) {
-            snprintf(settings.font_path, sizeof settings.font_path, "%s", default_fonts[index]);
-            break;
-        }
-    }
-    return settings;
-}
-
 // Out of any input section: it reads files, and loads a new font once to prove it.
 static void config_read(Host *host) {
     Config *config = &host->config;
-    const Settings found = defaults_found();
-    Settings settings = found;
+    Settings settings = defaults;
     char path[PATH_MAX], theme[PATH_MAX];
     forms_file *file = forms_path(config_path, path, sizeof path) ? forms_read(path) : nullptr;
     if (!file) {
-        config->settings = found;
+        font_take(config, &settings);
+        config->settings = settings;
+        config->read_once = true;
         return;
     }
     const forms_value *look = form_find(file, "look"), *window = form_find(file, "window"),
                       *mouse = form_find(file, "mouse");
     const char *cursor_theme = field_text(file, mouse, "cursor-theme");
     bool themed = path_take(file, look, "theme", theme, sizeof theme);
-    path_take(file, look, "font", settings.font_path, sizeof settings.font_path);
+    if (path_take(file, look, "font", settings.font.path, sizeof settings.font.path))
+        settings.font.kind = FONT_FILE;
     settings.font_size = number_read(file, look, "cells", FONT_SIZE_LOWEST, FONT_SIZE_HIGHEST, defaults.font_size);
     settings.window_columns = number_read(file, window, "columns", 1, 1000, defaults.window_columns);
     settings.window_rows = number_read(file, window, "rows", 1, 1000, defaults.window_rows);
@@ -150,19 +145,16 @@ static void config_read(Host *host) {
     settings.cursor_size = number_read(file, mouse, "cursor-size", 8, 256, defaults.cursor_size);
     if (cursor_theme)
         snprintf(settings.cursor_theme, sizeof settings.cursor_theme, "%s", cursor_theme);
-    if (themed && !scheme_read(theme, settings.palette))
+    if (themed && access(theme, F_OK) == 0 && !scheme_read(theme, settings.palette))
         fprintf(stderr, "sc2: %s is not a readable base16 scheme; using the built-in colors\n", theme);
     if (forms_problem(file))
         fprintf(stderr, "sc2: %s\n", forms_problem(file));
     watches_set(config, file, themed ? theme : nullptr);
     forms_close(file);
 
-    const char *previous = config->settings.font_path[0] ? config->settings.font_path : found.font_path;
-    if (strcmp(settings.font_path, previous) != 0 && !font_usable(settings.font_path, settings.font_size)) {
-        fprintf(stderr, "sc2: %s is not a usable font; keeping %s\n", settings.font_path, previous);
-        memmove(settings.font_path, previous, strlen(previous) + 1);
-    }
+    font_take(config, &settings);
     config->settings = settings;
+    config->read_once = true;
 }
 
 static int32_t zoomed_size(const Host *host, int32_t steps) {
@@ -174,11 +166,13 @@ void settings_update(Host *host) {
     host->settings = host->config.settings;
     host->settings.font_size = (uint32_t)zoomed_size(host, host->zoom_steps);
     memcpy(host->incoming->host_palette, host->settings.palette, sizeof host->settings.palette);
-    memcpy(host->incoming->host_font_path, host->settings.font_path, sizeof host->settings.font_path);
+    host->incoming->host_font_kind = host->settings.font.kind == FONT_BUILT_IN ? SC2_FONT_BUILT_IN : SC2_FONT_FILE;
+    memcpy(host->incoming->host_font_path, host->settings.font.path, sizeof host->settings.font.path);
 }
 
 void settings_open(Host *host) {
     host->config.notify = -1;
+    host->config.settings = defaults;
     config_read(host);
     settings_update(host);
 }

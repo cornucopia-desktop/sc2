@@ -128,7 +128,7 @@ typedef struct {
 } Clipboard;
 
 typedef struct {
-    char     font_path[256];
+    FontSource font;
     char     cursor_theme[64];                 // only without cursor-shape-v1; "" is the default theme
     uint32_t palette[16];                      // RGBA, base16 order; the window background and host_palette
     uint32_t font_size;                        // cell height in pixels at scale 1
@@ -145,6 +145,7 @@ typedef struct {
     int      watches[WATCH_CAPACITY];          // per file read, a watch on its folder
     char     names[WATCH_CAPACITY][256];       // the file's name in that folder
     uint32_t watch_count;
+    bool     read_once;                        // so the first read says when it falls back to the built-in font
 } Config;  // sc2.conf, and the files it takes from
 
 typedef struct {

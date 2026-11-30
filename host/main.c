@@ -368,7 +368,7 @@ int main(int argument_count, char **arguments) {
     started = started
         && events_create(&host)
         && wayland_connect(&host)
-        && (font_load(&host.font, host.settings.font_path, host.settings.font_size, host.window.scale)
+        && (font_load(&host.font, &host.settings.font, host.settings.font_size, host.window.scale)
             || failed(host.font.problem))
         && window_open(&host, !command ? "sc2" : slash ? slash + 1 : command[0]);
     bool running = started && command && program_start(&host, command);  // before the GPU starts its threads

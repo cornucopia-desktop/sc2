@@ -101,12 +101,29 @@ if [ -n "${WAYLAND_DISPLAY:-}" ]; then
         echo "$broken" > "$config/sc2/sc2.conf"
         status=0
         XDG_CONFIG_HOME="$config" timeout 20 "$BUILD/sc2" "$BUILD/look" once > "$config/seen" 2> /dev/null || status=$?
-        if [ "$status" -ne 0 ] || [ "$(cat "$config/seen")" != 181818ff ]; then
+        if [ "$status" -ne 0 ] || [ "$(cat "$config/seen")" != 282828ff ]; then
             echo "FAIL sc2 with sc2.conf $broken: exit $status, saw $(cat "$config/seen")" >&2
             exit 1
         fi
     done
     echo "ok   broken"
+
+    echo "sc2 falls back to its built-in Go Mono and says where to set :font; a missing scheme is quiet"
+    font="$(find /usr/share/fonts -name '*.ttf' -print -quit)"
+    fallback() {  # CONFIG EXPECTED SAID: sc2 with sc2.conf CONFIG shows font EXPECTED; SAID is in its stderr, or "" for nothing
+        echo "$1" > "$config/sc2/sc2.conf"
+        local status=0
+        XDG_CONFIG_HOME="$config" timeout 20 "$BUILD/sc2" "$BUILD/look" font > "$config/seen" 2> "$config/said" || status=$?
+        if [ "$status" -ne 0 ] || [ "$(cat "$config/seen")" != "$2" ] \
+            || { [ -n "$3" ] && ! grep -qF "$3" "$config/said"; } || { [ -z "$3" ] && [ -s "$config/said" ]; }; then
+            echo "FAIL sc2 with sc2.conf $1: exit $status, font $(cat "$config/seen"), said $(cat "$config/said")" >&2
+            exit 1
+        fi
+    }
+    fallback '(look :cells 20)' built-in "no :font, so the built-in Go Mono; set :font in ~/.config/sc2/sc2.conf"
+    fallback '(look :font "/nowhere.ttf")' built-in "no usable font at /nowhere.ttf, so the built-in Go Mono"
+    fallback "(look :font \"$font\" :theme \"/nowhere.yaml\")" "file $font" ""
+    echo "ok   font fallback"
 else
     echo "skipped sc2 against programs that break the contract: needs a Wayland session"
 fi

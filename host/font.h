@@ -16,10 +16,18 @@ enum {
     GLYPH_RIGHT_HALF     = 1u << 24,
 };
 
+enum { FONT_FILE, FONT_BUILT_IN };
+
+// Where a font comes from: a file at path, or the Go Mono built into font.c, which has no path.
+typedef struct {
+    uint8_t kind;                              // FONT_FILE or FONT_BUILT_IN
+    char    path[256];                         // FONT_FILE's
+} FontSource;
+
 typedef struct {
     FT_Library  freetype;
     FT_Face     face;
-    char        path[256];                     // what it was loaded from, to tell when settings change
+    FontSource  source;                        // what it was loaded from, to tell when settings change
     uint32_t    size, scale;
     uint32_t    cell_width, cell_height;       // pixels, 1:2
     int32_t     baseline;                      // pixels from the cell top
@@ -28,8 +36,9 @@ typedef struct {
 } Font;
 
 // size is the cell height in pixels at scale 1; scale is in 120ths.
-bool font_load(Font *font, const char *path, uint32_t size, uint32_t scale);
-bool font_matches(const Font *font, const char *path, uint32_t size, uint32_t scale);
+bool font_load(Font *font, const FontSource *source, uint32_t size, uint32_t scale);
+bool font_matches(const Font *font, const FontSource *source, uint32_t size, uint32_t scale);
+bool font_source_same(const FontSource *first, const FontSource *second);
 void font_close(Font *font);
 // Fills coverage for one glyph key: cell_width by cell_height bytes, zeroed by the caller.
 void font_draw(const Font *font, uint32_t key, uint8_t *coverage);

@@ -5,6 +5,13 @@
 
 #include FT_SYNTHESIS_H
 
+// Go Mono cut to Latin, punctuation, currency, box drawing, arrows and shapes; fonts/LICENSE is its license.
+// pyftsubset Go-Mono.ttf --unicodes=U+0020-007E,U+2000-206F,U+00A0-00FF,U+20A0-20CF,U+0100-017F,U+2500-259F,
+//   U+2190-21FF,U+25A0-25FF --no-hinting --desubroutinize --layout-features='' --name-IDs='*'
+static const unsigned char built_in_font[] = {
+#embed "fonts/go-mono.ttf"
+};
+
 static int32_t round_pixels(FT_Pos value) {  // 26.6 fixed point
     return (int32_t)((value + 32) >> 6);
 }
@@ -16,13 +23,19 @@ static bool font_failed(Font *font, const char *problem) {
     return false;
 }
 
-bool font_load(Font *font, const char *path, uint32_t size, uint32_t scale) {
-    snprintf(font->path, sizeof font->path, "%s", path);
+static FT_Error face_open(Font *font) {
+    if (font->source.kind == FONT_BUILT_IN)
+        return FT_New_Memory_Face(font->freetype, built_in_font, sizeof built_in_font, 0, &font->face);
+    return FT_New_Face(font->freetype, font->source.path, 0, &font->face);
+}
+
+bool font_load(Font *font, const FontSource *source, uint32_t size, uint32_t scale) {
+    font->source = *source;
     font->size = size;
     font->scale = scale;
     if (!size)
         return font_failed(font, "the font size is 0");
-    if (FT_Init_FreeType(&font->freetype) || FT_New_Face(font->freetype, path, 0, &font->face))
+    if (FT_Init_FreeType(&font->freetype) || face_open(font))
         return font_failed(font, "cannot open the font file");
     FT_Face face = font->face;
     if (!FT_IS_SCALABLE(face) || FT_Load_Char(face, 'M', FT_LOAD_NO_SCALE))
@@ -49,8 +62,12 @@ bool font_load(Font *font, const char *path, uint32_t size, uint32_t scale) {
     return true;
 }
 
-bool font_matches(const Font *font, const char *path, uint32_t size, uint32_t scale) {
-    return font->size == size && font->scale == scale && strcmp(font->path, path) == 0;
+bool font_source_same(const FontSource *first, const FontSource *second) {
+    return first->kind == second->kind && (first->kind == FONT_BUILT_IN || strcmp(first->path, second->path) == 0);
+}
+
+bool font_matches(const Font *font, const FontSource *source, uint32_t size, uint32_t scale) {
+    return font->size == size && font->scale == scale && font_source_same(&font->source, source);
 }
 
 void font_close(Font *font) {

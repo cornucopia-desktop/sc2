@@ -1,6 +1,7 @@
 // Prints host_palette[0] as the host gives it, for tests/run.sh to check sc2.conf.
 //   once    prints it and exits
 //   change  prints it, then again once it changes; exit 3 when it never does in 10 s
+//   font    prints the host's font, "built-in" or "file PATH", and exits
 #define _POSIX_C_SOURCE 200809L
 #include <stdio.h>
 #include <string.h>
@@ -16,6 +17,14 @@ int main(int argument_count, char **arguments) {
     if (!screen)
         return 1;
     screen->idle_tick_rate = TICK_RATE;
+    if (argument_count > 1 && strcmp(arguments[1], "font") == 0) {
+        if (screen->host_font_kind == SC2_FONT_BUILT_IN)
+            printf("built-in\n");
+        else
+            printf("file %.*s\n", (int)sizeof screen->host_font_path, screen->host_font_path);
+        sc2_close_window(screen);
+        return 0;
+    }
     for (int tick = 0; sc2_tick(screen) && tick < PATIENCE_TICKS; tick++) {
         if (printed && screen->host_palette[0] == shown)
             continue;

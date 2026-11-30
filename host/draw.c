@@ -158,7 +158,7 @@ static bool frame_build(Host *host) {
 }
 
 static bool font_settings_load(Host *host) {
-    return font_load(&host->font, host->settings.font_path, host->settings.font_size, host->window.scale)
+    return font_load(&host->font, &host->settings.font, host->settings.font_size, host->window.scale)
         || failed(host->font.problem);
 }
 
@@ -215,7 +215,7 @@ bool draw_due(Host *host) {
     if (!window->configured || window->frame_pending || !window->placed)
         return false;
     return sequence_read_begin(&host->shared->header.commit_sequence) != host->drawing.drawn_sequence
-        || !font_matches(&host->font, host->settings.font_path, host->settings.font_size, window->scale)
+        || !font_matches(&host->font, &host->settings.font, host->settings.font_size, window->scale)
         || extent.width != window->width || extent.height != window->height
         || host->drawing.drawn_background != host->settings.palette[0]
         || atlas_fill_misses(host);
@@ -227,7 +227,7 @@ bool draw_font_apply(Host *host) {
     input_begin(host);
     settings_update(host);
     input_end(host);
-    return font_matches(&host->font, host->settings.font_path, host->settings.font_size, host->window.scale)
+    return font_matches(&host->font, &host->settings.font, host->settings.font_size, host->window.scale)
         || font_reload(host);
 }
 
