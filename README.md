@@ -88,3 +88,6 @@ The contract tests need no display. The tests that run programs under sc2
 need a Wayland session and are skipped without one.
 
 This was previously called omni when in development.
+## License
+
+GPLv3, in `LICENSE`.

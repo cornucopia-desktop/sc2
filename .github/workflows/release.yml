@@ -56,7 +56,7 @@ jobs:
         run: |
           name="sc2-${{ inputs.version }}-linux-x86_64"
           mkdir "$name"
-          cp build/sc2 build/libsc2.a build/libsc2.so include/sc2.h include/contract.md README.md "$name"/
+          cp build/sc2 build/libsc2.a build/libsc2.so include/sc2.h include/contract.md README.md LICENSE "$name"/
           cp host/fonts/LICENSE "$name"/GO-FONT-LICENSE
           tar czf "$name.tar.gz" "$name"
           echo "ARCHIVE=$name.tar.gz" >> "$GITHUB_ENV"
