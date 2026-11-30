@@ -15,6 +15,7 @@ static const char config_path[] = "~/.config/sc2/sc2.conf";
 
 // What sc2 uses for anything sc2.conf leaves out. sc2 stops when this font is missing.
 static const Settings defaults = {
+    // (hole font-default-path :tags config :sev gap) Void's and Arch's path; Debian and Fedora keep DejaVu Sans Mono elsewhere, so there sc2 stops when sc2.conf names no font.
     .font_path = "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
     .font_size = 20,
     .palette = {  // base16 default dark
