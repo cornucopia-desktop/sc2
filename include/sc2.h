@@ -86,6 +86,7 @@ typedef struct {
     uint32_t text[SC2_TEXT_CAPACITY];
     uint8_t  key_transitions[512];           // by scancode; odd means held
     uint32_t composition[32];                // input method preview
+    // (hole font-path-to-guests :tags text :sev gap) guests cannot learn the host's font, so libsc2ui draws glyphs larger than a cell with a font of its own; the host should write its font path here, read only, as it does host_palette.
     uint32_t host_palette[16];               // the host's colors, RGBA, base16 order, to build styles from
     uint8_t  mouse_transitions[8];
     uint32_t text_write_index;
