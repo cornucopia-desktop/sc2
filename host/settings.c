@@ -13,9 +13,18 @@ enum { FONT_SIZE_LOWEST = 6, FONT_SIZE_HIGHEST = 200, ZOOM_STEP = 2 };  // pixel
 
 static const char config_path[] = "~/.config/sc2/sc2.conf";
 
-// What sc2 uses for anything sc2.conf leaves out. sc2 stops when this font is missing.
+// DejaVu Sans Mono where Void and Arch, Debian, Fedora, openSUSE and Alpine put it.
+static const char *const default_fonts[] = {
+    "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+    "/usr/share/fonts/dejavu-sans-mono-fonts/DejaVuSansMono.ttf",
+    "/usr/share/fonts/truetype/DejaVuSansMono.ttf",
+    "/usr/share/fonts/dejavu/DejaVuSansMono.ttf",
+};
+
+// What sc2 uses for anything sc2.conf leaves out; the font is the first of default_fonts there.
+// sc2 stops when none is.
 static const Settings defaults = {
-    // (hole font-default-path :tags config :sev gap) Void's and Arch's path; Debian and Fedora keep DejaVu Sans Mono elsewhere, so there sc2 stops when sc2.conf names no font.
     .font_path = "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
     .font_size = 20,
     .palette = {  // base16 default dark
@@ -105,14 +114,26 @@ static void watches_set(Config *config, const forms_file *file, const char *them
         watch_add(config, theme);
 }
 
+static Settings defaults_found(void) {
+    Settings settings = defaults;
+    for (size_t index = 0; index < sizeof default_fonts / sizeof default_fonts[0]; index++) {
+        if (access(default_fonts[index], R_OK) == 0) {
+            snprintf(settings.font_path, sizeof settings.font_path, "%s", default_fonts[index]);
+            break;
+        }
+    }
+    return settings;
+}
+
 // Out of any input section: it reads files, and loads a new font once to prove it.
 static void config_read(Host *host) {
     Config *config = &host->config;
-    Settings settings = defaults;
+    const Settings found = defaults_found();
+    Settings settings = found;
     char path[PATH_MAX], theme[PATH_MAX];
     forms_file *file = forms_path(config_path, path, sizeof path) ? forms_read(path) : nullptr;
     if (!file) {
-        config->settings = defaults;
+        config->settings = found;
         return;
     }
     const forms_value *look = form_find(file, "look"), *window = form_find(file, "window"),
@@ -134,7 +155,7 @@ static void config_read(Host *host) {
     watches_set(config, file, themed ? theme : nullptr);
     forms_close(file);
 
-    const char *previous = config->settings.font_path[0] ? config->settings.font_path : defaults.font_path;
+    const char *previous = config->settings.font_path[0] ? config->settings.font_path : found.font_path;
     if (strcmp(settings.font_path, previous) != 0 && !font_usable(settings.font_path, settings.font_size)) {
         fprintf(stderr, "sc2: %s is not a usable font; keeping %s\n", settings.font_path, previous);
         memmove(settings.font_path, previous, strlen(previous) + 1);
@@ -151,6 +172,7 @@ void settings_update(Host *host) {
     host->settings = host->config.settings;
     host->settings.font_size = (uint32_t)zoomed_size(host, host->zoom_steps);
     memcpy(host->incoming->host_palette, host->settings.palette, sizeof host->settings.palette);
+    memcpy(host->incoming->host_font_path, host->settings.font_path, sizeof host->settings.font_path);
 }
 
 void settings_open(Host *host) {

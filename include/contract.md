@@ -11,7 +11,7 @@ The host:
 1. Creates a memfd of `sizeof(sc2_shared)` bytes, seals it against shrinking and growing,
    maps it, and writes `SC2_MAGIC` and `SC2_VERSION` into the header. Untouched pages cost
    nothing, so the size is mostly address space.
-2. Writes the first input into `incoming`: at least `columns`, `rows`, `host_palette`, and
+2. Writes the first input into `incoming`: at least `columns`, `rows`, `host_palette`, `host_font_path`, and
    `mouse_node` set to `SC2_MOUSE_OUTSIDE`.
 3. Creates two eventfds: one the program writes after each commit, one the host writes after
    input changes.
@@ -123,6 +123,8 @@ grid. A zoom changes the grid of a window, and the size of a panel or popup.
 The host also reports `cell_width` and `cell_height`: one cell in device pixels. An image node
 whose `content_width` and `content_height` are its `columns` and `rows` times these draws one
 image pixel per screen pixel, so a program can draw its own glyphs, lines and fills sharp.
+`host_font_path` names the host's font file, so glyphs a program draws as images match its
+cells. It is read only, and changes with the host's config.
 
 ## Reserved keys
 

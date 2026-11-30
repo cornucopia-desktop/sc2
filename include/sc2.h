@@ -85,8 +85,8 @@ typedef struct {
     // written by host, copied in at each tick
     uint32_t text[SC2_TEXT_CAPACITY];
     uint8_t  key_transitions[512];           // by scancode; odd means held
+    char     host_font_path[256];            // the host's font file, ends at the first 0, for glyphs drawn as images
     uint32_t composition[32];                // input method preview
-    // (hole font-path-to-guests :tags text :sev gap) guests cannot learn the host's font, so libsc2ui draws glyphs larger than a cell with a font of its own; the host should write its font path here, read only, as it does host_palette.
     uint32_t host_palette[16];               // the host's colors, RGBA, base16 order, to build styles from
     uint8_t  mouse_transitions[8];
     uint32_t text_write_index;
@@ -138,7 +138,7 @@ typedef struct {
 // SC2_SHARED_FD, a memfd holding sc2_shared; SC2_COMMIT_FD, an eventfd the program writes after
 // each commit; SC2_INPUT_FD, an eventfd the host writes after input changes.
 
-enum { SC2_MAGIC = 0x322a6373, SC2_VERSION = 7 };  // magic is "sc*2" in memory
+enum { SC2_MAGIC = 0x322a6373, SC2_VERSION = 8 };  // magic is "sc*2" in memory
 
 // A region's sequence is odd while its writer writes it. A reader that saw an odd or changed
 // sequence across its read saw a torn region, and reads again.
