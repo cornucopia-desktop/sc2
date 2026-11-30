@@ -4,7 +4,7 @@
 
 #include "host.h"
 
-enum { KEY_CAPACITY = 512, XKB_KEYCODE_OFFSET = 8 };  // xkb keycodes are evdev scancodes + 8
+enum { XKB_KEYCODE_OFFSET = 8 };  // xkb keycodes are evdev scancodes + 8
 
 // Scancode 0 stops the repeat.
 static void repeat_arm(Host *host, uint32_t scancode) {
@@ -45,11 +45,42 @@ static void keyboard_enter(void *data, struct wl_keyboard *, uint32_t serial, st
 // asked to closes.
 static void keyboard_leave(void *data, struct wl_keyboard *, uint32_t, struct wl_surface *) {
     Host *host = data;
-    for (int scancode = 0; scancode < KEY_CAPACITY; scancode++)
+    for (int scancode = 0; scancode < KEY_CAPACITY; scancode++) {
         transition_set(&host->incoming->key_transitions[scancode], false);
+        host->keyboard.reserved[scancode] = false;
+    }
     repeat_arm(host, 0);
     if (host->window.close_on_leave)
         host->incoming->closed = 1;
+}
+
+// The keys the contract keeps for the host, under Ctrl: =, + and - zoom, 0 zooms back, and Shift+Q
+// ends the guest. True when scancode was one of them, which then ran.
+static bool reserved_key_run(Host *host, uint32_t scancode) {
+    struct xkb_state *state = host->keyboard.state;
+    if (xkb_state_mod_name_is_active(state, XKB_MOD_NAME_CTRL, XKB_STATE_MODS_EFFECTIVE) <= 0)
+        return false;
+    bool shift = xkb_state_mod_name_is_active(state, XKB_MOD_NAME_SHIFT, XKB_STATE_MODS_EFFECTIVE) > 0;
+    switch (xkb_state_key_get_one_sym(state, scancode + XKB_KEYCODE_OFFSET)) {
+    case XKB_KEY_equal:
+    case XKB_KEY_plus:
+        settings_zoom(host, 1);
+        return true;
+    case XKB_KEY_minus:
+        settings_zoom(host, -1);
+        return true;
+    case XKB_KEY_0:
+        settings_zoom_reset(host);
+        return true;
+    case XKB_KEY_Q:
+    case XKB_KEY_q:
+        if (!shift)
+            return false;
+        host->incoming->end_sequence++;
+        return true;
+    default:
+        return false;
+    }
 }
 
 static void keyboard_key(void *data, struct wl_keyboard *, uint32_t serial, uint32_t, uint32_t scancode, uint32_t state) {
@@ -57,6 +88,14 @@ static void keyboard_key(void *data, struct wl_keyboard *, uint32_t serial, uint
     Keyboard *keyboard = &host->keyboard;
     bool pressed = state == WL_KEYBOARD_KEY_STATE_PRESSED;
     host->input_serial = serial;
+    if (scancode < KEY_CAPACITY && pressed && keyboard->state && reserved_key_run(host, scancode)) {
+        keyboard->reserved[scancode] = true;
+        return;
+    }
+    if (scancode < KEY_CAPACITY && !pressed && keyboard->reserved[scancode]) {
+        keyboard->reserved[scancode] = false;
+        return;
+    }
     if (scancode < KEY_CAPACITY)
         transition_set(&host->incoming->key_transitions[scancode], pressed);
     if (!keyboard->state)

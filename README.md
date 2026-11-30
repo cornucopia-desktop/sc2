@@ -10,7 +10,7 @@ This repo has three parts:
 - `include/`: the contract. `sc2.h` is the shared memory layout, and
   `contract.md` has the rules for anyone writing their own host.
 - `libsc2/`: the small library programs link. It has no Wayland and no GPU code.
-- `host/`: `sc2host`, a reference host that draws one program in a Wayland
+- `host/`: `sc2`, a reference host that draws one program in a Wayland
   window with Vulkan and FreeType.
 
 ## Build
@@ -26,11 +26,11 @@ wayland-cursor, xkbcommon and vulkan.
 ## Run
 
 ```
-build/sc2host build/examples/hello
-build/sc2host build/examples/image
+build/sc2 build/examples/hello
+build/sc2 build/examples/image
 ```
 
-`sc2host PROGRAM [ARGUMENT...]` starts the program, shows it in a window, panel
+`sc2 PROGRAM [ARGUMENT...]` starts the program, shows it in a window, panel
 or popup as the program asks (`include/contract.md`, "Placement"), and exits
 with the program's exit status.
 
@@ -58,7 +58,7 @@ int main(void) {
 
 ```
 cc -std=c99 -I include program.c build/libsc2.a -o program
-build/sc2host ./program
+build/sc2 ./program
 ```
 
 `examples/` has two larger programs: `hello` covers typing, the mouse, scrolling,
@@ -66,10 +66,10 @@ the clipboard and zoom, and `image` covers pixel nodes and dragging.
 
 ## Settings
 
-sc2host reads no config files. A program picks its own font, size and colors
-through the contract (`font_path`, `font_size`, `scheme_path`). Edit `host/settings.c` for the default font,
-size, colors and cursor, then rebuild. The default font is
-`/usr/share/fonts/TTF/DejaVuSansMono.ttf`, and sc2host stops with an error if it
+The host owns the font, size and colors; programs follow them. Ctrl+=, Ctrl+- and
+Ctrl+0 zoom, and Ctrl+Shift+Q ends the program; programs never see these keys.
+Edit `host/settings.c` for the font, size, colors and cursor, then rebuild. The default font is
+`/usr/share/fonts/TTF/DejaVuSansMono.ttf`, and sc2 stops with an error if it
 is missing.
 
 ## Tests
@@ -78,7 +78,7 @@ is missing.
 tests/run.sh
 ```
 
-The contract tests need no display. The tests that run programs under sc2host
+The contract tests need no display. The tests that run programs under sc2
 need a Wayland session and are skipped without one.
 
 This was previously called omni when in development.

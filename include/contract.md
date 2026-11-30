@@ -2,7 +2,7 @@
 
 A program describes its screen in shared memory. A host draws that screen and writes input
 back. This file and `sc2.h` are the whole contract. `libsc2/` implements the program's side,
-and `host/` (sc2host) is one host. Anyone can write another host from these two files.
+and `host/` (sc2) is one host. Anyone can write another host from these two files.
 
 ## How a host starts a program
 
@@ -57,8 +57,10 @@ offset 0 of `screen`, and `screen` starts after the one-page header, so a host c
 
 The host writes `incoming`, then writes 1 to the input eventfd if any input field changed. At
 each tick the program copies `incoming` into `screen`. An idle program sleeps on the input
-eventfd, and any write to it runs one tick. The program's own threads may write it too, to have
-their work drawn; only the thread calling `sc2_tick` touches the screen.
+eventfd, and any write to it runs one tick. The program's own threads call `sc2_wake` to write
+it too, to have their work drawn; only the thread calling `sc2_tick` touches the screen.
+`sc2_open` takes the three fds as close-on-exec and removes their variables, so a child the
+program starts never sees the connection.
 
 - Text: the host writes ring entries, then advances `text_write_index`.
 - Paste: the host writes the bytes into `paste`, then `paste_length`, `paste_data` and
@@ -69,7 +71,7 @@ their work drawn; only the thread calling `sc2_tick` touches the screen.
 
 `title` and `app_id` are UTF-8 and end at the first 0 byte. The host applies them after each
 commit, so a program can change its title while it runs. An empty `title` leaves the naming to
-the host; sc2host shows the program's file name.
+the host; sc2 shows the program's file name.
 
 The host shows no window until the first commit, so a compositor sees the first commit's
 `app_id` before the window maps; window rules match on it. Set `app_id` before the first tick.
@@ -90,48 +92,46 @@ before the first tick.
 
 A panel or popup keeps its cells when the font size changes. A host shows a window in place of
 a panel or popup it cannot make, or one that asks for no cells or for a position its kind does
-not take. sc2host makes panels and popups with wlr layer-shell, named by the program's `app_id`,
+not take. sc2 makes panels and popups with wlr layer-shell, named by the program's `app_id`,
 and holds their cells to 1000 a side.
 
-## Font
+## Font and size
 
-The program picks its font with `font_path`: a scalable font file, ending at the first 0 byte, or
-empty for the host's own font. The host loads it at the next draw, and again whenever the program
-writes a different one. A font that will not load is reported by the host and not tried again;
-the host draws in its own font in its place.
-
-The program picks its text size with `font_size`: the cell height in pixels at scale 1, or 0 for
-the host's own size, which the host reports in `host_font_size`. The host multiplies it by the
-output's scale, works out how many cells fit, and reports `columns` and `rows`. A program that
-zooms on Ctrl+= writes a new `font_size` and lays out in the grid that comes back.
+The host owns the font, the text size and the colors; the program names none of them. The host
+works out how many cells fit and reports `columns` and `rows`, and the program lays out in that
+grid. A zoom changes the grid of a window, and the size of a panel or popup.
 
 The host also reports `cell_width` and `cell_height`: one cell in device pixels. An image node
 whose `content_width` and `content_height` are its `columns` and `rows` times these draws one
 image pixel per screen pixel, so a program can draw its own glyphs, lines and fills sharp.
+
+## Reserved keys
+
+These keys are the host's. It acts on them, and the program never sees them: no text in the
+ring, and no transitions for the key, pressed or released.
+
+- Ctrl+= (or Ctrl++) and Ctrl+-: zoom one step bigger or smaller.
+- Ctrl+0: zoom back to the host's own size.
+- Ctrl+Shift+Q: end the guest. The host bumps `end_sequence`, and `sc2_tick` returns 0 once it
+  differs from what it was at `sc2_open`.
 
 ## Styles
 
 A cell names one of the program's `styles`: a foreground and a background in RGBA, with bold,
 italic and underline. A background with alpha 0 shows whatever is under the cell. A wide cell
 draws its glyph across itself and the next cell, in its own style; the next cell's own bits are
-not drawn. The host reports its own colors in `host_palette`, in base16 order, for a program
-that wants to follow the host's theme. Under every node is the window background, the host's
-color 0.
-
-The program can give the host its colors with `scheme_path`: a base16 scheme file, ending at the
-first 0 byte, or empty for the host's own colors. Each color is a line `base0X: "#rrggbb"`;
-indent, quotes and `#` are optional. The host reads it at the next commit that names a different
-file or finds the file changed, and takes all 16 colors from it: the window background and
-`host_palette` both follow. A scheme that will not read is reported by the host, which keeps its
-own colors until the program names another file or the file changes.
+not drawn. The host reports its colors in `host_palette`, in base16 order, and a program that
+follows the host's theme builds its styles from them each tick, so a theme change reaches it.
+Under every node is the window background, the host's color 0.
 
 ## Closing
 
-The host sets `closed` in `incoming`. `sc2_tick` then returns 0 and the program exits. The
-host learns of the exit from the process itself; sc2host watches a pidfd.
+The host sets `closed` in `incoming`, or bumps `end_sequence` (Reserved keys). `sc2_tick` then
+returns 0 and the program exits. The
+host learns of the exit from the process itself; sc2 watches a pidfd.
 
-The contract does not tell a program that its host died. sc2host sets `PR_SET_PDEATHSIG`, so
-the program gets `SIGTERM` when sc2host exits.
+The contract does not tell a program that its host died. sc2 sets `PR_SET_PDEATHSIG`, so
+the program gets `SIGTERM` when sc2 exits.
 
 ## What a host must not trust
 
@@ -140,20 +140,20 @@ whatever the program does:
 
 - It seals the memfd, so the program cannot shrink the memory under the host's reads.
 - It reads only the cells and bytes the node rules allow (`libsc2/contract.h`), clamps
-  `copy_length`, ends `title`, `app_id`, `font_path` and `scheme_path` itself, and replaces bytes that are not valid UTF-8.
-  It reads `scheme_path` only when it is a regular file; sc2host also skips one over 64 KB.
+  `copy_length`, ends `title` and `app_id` itself, and replaces bytes that are not valid UTF-8.
 - It gives up on a read when the program keeps `commit_sequence` odd, and tries again at the
-  next commit. sc2host waits 100 ms.
-- It bounds its own work per frame. sc2host packs at most `SC2_CELL_CAPACITY` cells, however
-  many nodes share them, and holds `font_size` between 6 and 200.
-- It kills a program that has not exited some time after `closed`. sc2host waits 2 s.
+  next commit. sc2 waits 100 ms.
+- It bounds its own work per frame. sc2 packs at most `SC2_CELL_CAPACITY` cells, however
+  many nodes share them.
+- It kills a program that has not exited some time after `closed`. sc2 waits 2 s.
 
-`tests/hostile.c` breaks the contract on purpose, and `tests/run.sh` runs it under sc2host.
+`tests/hostile.c` breaks the contract on purpose, and `tests/run.sh` runs it under sc2.
 
 ## What the contract leaves to the host
 
-Its own font, the scale, which keys reach the program, how the clipboard is reached,
-and how many programs it shows. sc2host shows one program in one Wayland surface.
+Its font, size and colors, the scale, which keys beyond the reserved ones reach the program,
+how the clipboard is reached,
+and how many programs it shows. sc2 shows one program in one Wayland surface.
 
 ## Versions
 

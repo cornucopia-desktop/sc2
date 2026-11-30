@@ -5,7 +5,6 @@
 #include "sc2.h"
 
 enum { LINE_COUNT = 200, TYPED_CAPACITY = 256, CONTROL_C = 0x03, CONTROL_V = 0x16 };
-enum { SCANCODE_LEFT_CONTROL = 29, SCANCODE_RIGHT_CONTROL = 97, ZOOM_STEP = 2 };
 
 enum {
     STYLE_PLAIN, STYLE_BANNER, STYLE_HEADING, STYLE_STATUS, STYLE_TYPED, STYLE_CURSOR, STYLE_ITALIC,
@@ -74,17 +73,9 @@ int main(void) {
     uint32_t text_read_index = 0, paste_sequence = 0;
     char paste_line[128] = "Ctrl+C copies the line, Ctrl+V pastes, Ctrl+= Ctrl+- Ctrl+0 zoom, or drop something here";
     while (sc2_tick(screen)) {
-        int control = screen->key_transitions[SCANCODE_LEFT_CONTROL] % 2 || screen->key_transitions[SCANCODE_RIGHT_CONTROL] % 2;
-        int font_size = screen->font_size ? screen->font_size : screen->host_font_size;
         for (; text_read_index != screen->text_write_index; text_read_index++) {
             uint32_t codepoint = screen->text[text_read_index % SC2_TEXT_CAPACITY];
-            if (control && (codepoint == '=' || codepoint == '+')) {
-                screen->font_size = font_size + ZOOM_STEP;
-            } else if (control && codepoint == '-' && font_size > ZOOM_STEP) {
-                screen->font_size = font_size - ZOOM_STEP;
-            } else if (control && codepoint == '0') {
-                screen->font_size = 0;
-            } else if (codepoint == CONTROL_C) {
+            if (codepoint == CONTROL_C) {
                 screen->copy_length = 0;
                 for (int index = 0; index < typed_length; index++)
                     screen->copy_length += utf8_encode(typed[index], &screen->copy[screen->copy_length]);

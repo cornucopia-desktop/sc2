@@ -156,20 +156,7 @@ static bool frame_build(Host *host) {
     return true;
 }
 
-// The settings' font. A font the program asked for that will not load is refused, and the
-// host's own is loaded in its place.
 static bool font_settings_load(Host *host) {
-    if (font_load(&host->font, host->settings.font_path, host->settings.font_size, host->window.scale))
-        return true;
-    if (!host->font_path_asked[0] || strcmp(host->settings.font_path, host->font_path_asked) != 0)
-        return failed(host->font.problem);
-    fprintf(stderr, "sc2host: the program's font_path: %s; using the host's font\n", host->font.problem);
-    memcpy(host->font_path_refused, host->font_path_asked, sizeof host->font_path_refused);
-    font_close(&host->font);
-    host->font = (Font){};
-    input_begin(host);
-    settings_update(host);
-    input_end(host);
     return font_load(&host->font, host->settings.font_path, host->settings.font_size, host->window.scale)
         || failed(host->font.problem);
 }
@@ -220,7 +207,7 @@ void draw_close(Host *host) {
 }
 
 // Due when the compositor wants a frame and something changed: a commit, the scale, the window
-// size, or glyphs the last frame missed, now in the atlas. A settings change comes with a commit.
+// size, a zoom, or glyphs the last frame missed, now in the atlas.
 bool draw_due(Host *host) {
     const Window *window = &host->window;
     const VkExtent2D extent = host->graphics.extent;

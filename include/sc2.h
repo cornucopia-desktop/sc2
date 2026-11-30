@@ -86,10 +86,10 @@ typedef struct {
     uint32_t text_write_index;
     uint32_t paste_sequence;                 // bumped when a paste or drop is complete
     uint32_t paste_length;                   // 0 when the paste or drop failed
+    uint32_t end_sequence;                   // bumped by the host's end-guest key; sc2_tick then returns 0
     int32_t  wheel_total;                    // eighths of a row
     uint16_t columns, rows;
     uint16_t cell_width, cell_height;        // device pixels; an image with this many per cell draws 1:1
-    uint16_t host_font_size;                 // the host's own font_size, to zoom from
     int16_t  mouse_column, mouse_row;        // eighths of a cell
     int16_t  drop_column, drop_row;          // eighths, where the drop happened
     uint8_t  mouse_node;                     // topmost node under the mouse, or SC2_MOUSE_OUTSIDE
@@ -106,9 +106,6 @@ typedef struct {
     // the window; the surface_ fields are read once, at the first commit
     char     title[256];                     // UTF-8, ends at the first 0; empty shows the file name
     char     app_id[64];                     // for window rules; empty sets none
-    char     font_path[256];                 // a scalable font file, ends at the first 0; empty uses the host's
-    char     scheme_path[256];               // a base16 scheme file, ends at the first 0; empty uses the host's colors
-    uint16_t font_size;                      // cell height in pixels at scale 1; 0 uses host_font_size
     uint16_t surface_columns, surface_rows;  // a popup's size; a panel's thickness across its edge
     uint8_t  surface_kind;                   // SC2_SURFACE_
     uint8_t  surface_position;               // SC2_POSITION_, for a panel or popup
@@ -130,7 +127,7 @@ typedef struct {
 // SC2_SHARED_FD, a memfd holding sc2_shared; SC2_COMMIT_FD, an eventfd the program writes after
 // each commit; SC2_INPUT_FD, an eventfd the host writes after input changes.
 
-enum { SC2_MAGIC = 0x322a6373, SC2_VERSION = 6 };  // magic is "sc*2" in memory
+enum { SC2_MAGIC = 0x322a6373, SC2_VERSION = 7 };  // magic is "sc*2" in memory
 
 // A region's sequence is odd while its writer writes it. A reader that saw an odd or changed
 // sequence across its read saw a torn region, and reads again.
@@ -150,6 +147,8 @@ typedef struct {
 
 sc2_screen *sc2_open(void);                  // 0 when not run by a host
 int         sc2_tick(sc2_screen *screen);    // commit, sleep to next tick; 0 once closed
+void        sc2_wake(sc2_screen *screen);    // from any thread: an idle program runs one tick
+// (hole guest-run :tags core :sev gap :needs (guest-replace)) no sc2_run: a guest cannot hand the window to another guest and take it back once that one exits.
 void        sc2_close(sc2_screen *screen);
 
 #ifdef __cplusplus

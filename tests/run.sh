@@ -26,20 +26,20 @@ echo "the contract between libsc2 and a host"
 "$BUILD/contract"
 
 if [ -n "${WAYLAND_DISPLAY:-}" ]; then
-    echo "sc2host survives programs that break the contract (each opens a window for 2 s)"
+    echo "sc2 survives programs that break the contract (each opens a window for 2 s)"
     "${CC:-clang}" -std=c99 -Wall -Wextra -I "$ROOT/include" "$ROOT/tests/hostile.c" "$BUILD/libsc2.a" \
         -o "$BUILD/hostile"
     for mode in garbage stuck shrink; do
         status=0
-        timeout 20 "$BUILD/sc2host" "$BUILD/hostile" "$mode" || status=$?
+        timeout 20 "$BUILD/sc2" "$BUILD/hostile" "$mode" || status=$?
         if [ "$status" -ne 0 ]; then
-            echo "FAIL sc2host with a $mode program: exit $status" >&2
+            echo "FAIL sc2 with a $mode program: exit $status" >&2
             exit 1
         fi
         echo "ok   $mode"
     done
 else
-    echo "skipped sc2host against programs that break the contract: needs a Wayland session"
+    echo "skipped sc2 against programs that break the contract: needs a Wayland session"
 fi
 
 echo "all passed"

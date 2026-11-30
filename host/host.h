@@ -1,4 +1,4 @@
-// sc2host: runs one sc*2 program and draws it in a Wayland window.
+// sc2: runs one sc*2 program and draws it in a Wayland window.
 #pragma once
 
 #include <poll.h>
@@ -62,6 +62,8 @@ typedef struct {
     bool     close_on_leave;                   // a popup that closes when it loses the keyboard
 } Window;
 
+enum { KEY_CAPACITY = 512 };  // scancodes in key_transitions
+
 typedef struct {
     struct wl_keyboard *keyboard;
     struct xkb_context *context;
@@ -69,6 +71,7 @@ typedef struct {
     struct xkb_state   *state;
     int32_t  repeat_rate, repeat_delay;        // per second, milliseconds
     uint32_t repeat_scancode;                  // 0 when nothing repeats
+    bool     reserved[KEY_CAPACITY];           // held keys the host took; their releases are its too
 } Keyboard;
 
 typedef struct {
@@ -133,11 +136,11 @@ typedef struct {
 } Settings;
 
 typedef struct {
-    char     path[256];                        // the program's last scheme_path
+    char     path[256];                        // the scheme last read
     struct timespec changed;                   // the file's modification time at the last read
     uint32_t palette[16];                      // RGBA, base16 order
     bool     read;                             // palette holds the file's colors
-} Scheme;  // the program's base16 colors, which replace the settings' palette
+} Scheme;  // base16 colors, which replace the settings' palette
 
 typedef struct {
     VkBuffer        buffer;
@@ -201,10 +204,7 @@ typedef struct {
 
 typedef struct {
     char     title[256], app_id[64];           // terminated, not yet checked as UTF-8
-    char     font_path[256];                   // terminated
-    char     scheme_path[256];                 // terminated
     uint32_t paste_request, copy_sequence;
-    uint16_t font_size;
     uint16_t surface_columns, surface_rows;
     uint8_t  surface_kind, surface_position, surface_close_on_leave;
     uint8_t  paste_request_data;
@@ -237,9 +237,7 @@ typedef struct {
     int         program_exit;                  // pidfd; readable once the program exits
     pid_t       program_id;
     uint32_t    input_serial;                  // of the last input event; copy needs it
-    uint16_t    font_size_asked;               // by the program's last commit; 0 asks for none
-    char        font_path_asked[256];          // by the program's last commit; "" asks for none
-    char        font_path_refused[256];        // an asked font that would not load; not tried again
+    int32_t     zoom_steps;                    // from the settings' font_size, by the reserved zoom keys
 
     struct wl_display *display;
     Globals   globals;
@@ -330,6 +328,8 @@ void   clipboard_transfer(Host *host);
 
 // settings.c
 void settings_update(Host *host);
+void settings_zoom(Host *host, int32_t steps);
+void settings_zoom_reset(Host *host);
 
 // scheme.c
 void scheme_take(Host *host, const char *path);

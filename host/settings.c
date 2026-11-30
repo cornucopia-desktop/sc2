@@ -2,9 +2,10 @@
 
 #include "host.h"
 
-enum { FONT_SIZE_LOWEST = 6, FONT_SIZE_HIGHEST = 200 };  // a program's font_size is held to these
+enum { FONT_SIZE_LOWEST = 6, FONT_SIZE_HIGHEST = 200, ZOOM_STEP = 2 };  // pixels of cell height at scale 1
 
-// Users vendor sc*2 and patch these. sc2host stops when its own font is missing.
+// Users vendor sc*2 and patch these. sc2 stops when its own font is missing.
+// (hole host-config :tags config :sev gap) built in only; the host should read ~/.config/sc2/sc2.conf through libforms, pinned from ~/Projects/forms, watched by inotify in the poll loop, and fall back to these; scheme_take (scheme.c) has no caller until its theme names a file.
 static const Settings defaults = {
     .font_path = "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
     .font_size = 20,
@@ -19,18 +20,31 @@ static const Settings defaults = {
     .cursor_size = 24,
 };
 
+static int32_t zoomed_size(int32_t steps) {
+    return (int32_t)defaults.font_size + steps * ZOOM_STEP;
+}
+
 // Runs at start, and before each draw inside an input section. The seam for a setting that
 // changes at run time. A font or palette change shows on that draw.
 void settings_update(Host *host) {
     host->settings = defaults;
-    if (host->font_path_asked[0] && strcmp(host->font_path_asked, host->font_path_refused) != 0)
-        memcpy(host->settings.font_path, host->font_path_asked, sizeof host->settings.font_path);
-    uint16_t asked = host->font_size_asked;
-    if (asked)
-        host->settings.font_size = asked < FONT_SIZE_LOWEST ? FONT_SIZE_LOWEST
-                                 : asked > FONT_SIZE_HIGHEST ? FONT_SIZE_HIGHEST : asked;
-    host->incoming->host_font_size = defaults.font_size;
+    host->settings.font_size = (uint32_t)zoomed_size(host->zoom_steps);
     if (host->scheme.read)
         memcpy(host->settings.palette, host->scheme.palette, sizeof host->settings.palette);
     memcpy(host->incoming->host_palette, host->settings.palette, sizeof host->settings.palette);
+}
+
+// Inside an input section: one step bigger or smaller, held between the lowest and highest size.
+void settings_zoom(Host *host, int32_t steps) {
+    int32_t size = zoomed_size(host->zoom_steps + steps);
+    if (size < FONT_SIZE_LOWEST || size > FONT_SIZE_HIGHEST)
+        return;
+    host->zoom_steps += steps;
+    settings_update(host);
+}
+
+// Inside an input section: back to the settings' own font_size.
+void settings_zoom_reset(Host *host) {
+    host->zoom_steps = 0;
+    settings_update(host);
 }

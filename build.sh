@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ./build.sh          debug build: build/libsc2.a and .so for programs, build/sc2host, build/examples
+# ./build.sh          debug build: build/libsc2.a and .so for programs, build/sc2, build/examples
 # ./build.sh release  optimised build
 # ./build.sh --public --version TAG [--notes TEXT] [--prerelease]
 #                     runs .github/workflows/release.yml on GitHub and watches it; builds nothing here
@@ -84,7 +84,7 @@ build_host() {
         compile "$FREETYPE/src/$file" -DFT2_BUILD_LIBRARY -DFT_CONFIG_MODULES_H='"freetype_modules.h"' "$@" \
             -I "$FREETYPE/include" -I "$ROOT/host"
     done
-    "$CC" -Wl,--no-undefined -o "$BUILD/sc2host" "${objects[@]}" $(pkg-config --libs "${PACKAGES[@]}") -lm
+    "$CC" -Wl,--no-undefined -o "$BUILD/sc2" "${objects[@]}" $(pkg-config --libs "${PACKAGES[@]}") -lm
 }
 
 # examples/NAME.c -> build/examples/NAME, strict C99 like a binding, linked against libsc2.a alone.

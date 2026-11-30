@@ -1,3 +1,5 @@
+#include <fcntl.h>
+#include <limits.h>
 #include <poll.h>
 #include <sched.h>
 #include <stddef.h>
@@ -21,16 +23,17 @@ enum { DEFAULT_TICK_RATE = 240 };
 
 typedef struct {
     sc2_shared *shared;
-    int         commit_event, input_event;
+    int         shared_file, commit_event, input_event;  // close-on-exec, so no child takes the connection
     uint64_t    next_tick;                     // CLOCK_MONOTONIC nanoseconds
     bool        input_changed;                 // the last tick brought input
     bool        output_changed;                // the last tick's program changed something
+    uint32_t    end_seen;                      // end_sequence at sc2_open; ends the program once it moves
 } Program;
 
 static Program program;  // one host connection per process
 
 static bool failed(const char *reason) {
-    fprintf(stderr, "sc2: %s\n", reason);
+    fprintf(stderr, "libsc2: %s\n", reason);
     return false;
 }
 
@@ -40,9 +43,18 @@ static uint64_t now(void) {
     return (uint64_t)time.tv_sec * 1000000000 + time.tv_nsec;
 }
 
+// Takes the fd and its variable, so a child the program starts sees neither. -1 when either is bad.
 static int environment_fd(const char *name) {
     const char *text = getenv(name);
-    return text ? atoi(text) : -1;
+    if (!text)
+        return -1;
+    char *end;
+    long fd = strtol(text, &end, 10);
+    bool whole = end != text && *end == 0 && fd >= 0 && fd <= INT_MAX;
+    unsetenv(name);
+    if (!whole || fcntl((int)fd, F_SETFD, FD_CLOEXEC) < 0)
+        return -1;
+    return (int)fd;
 }
 
 static bool region_differs(const sc2_screen *first, const sc2_screen *second, size_t start, size_t size) {
@@ -145,21 +157,30 @@ static void tick_receive(void) {
     }
 }
 
+static void files_close(void) {
+    int files[] = {program.shared_file, program.commit_event, program.input_event};
+    for (int index = 0; index < 3; index++)
+        if (files[index] >= 0)
+            close(files[index]);
+    program = (Program){};
+}
+
 [[gnu::visibility("default")]]
 sc2_screen *sc2_open(void) {
     if (program.shared)
         return nullptr;
-    int shared_fd = environment_fd("SC2_SHARED_FD");
+    program.shared_file = environment_fd("SC2_SHARED_FD");
     program.commit_event = environment_fd("SC2_COMMIT_FD");
     program.input_event = environment_fd("SC2_INPUT_FD");
-    if (shared_fd < 0 || program.commit_event < 0 || program.input_event < 0) {
-        failed("no host; run under one, such as sc2host");
+    if (program.shared_file < 0 || program.commit_event < 0 || program.input_event < 0) {
+        failed("no host; run under one, such as sc2");
+        files_close();
         return nullptr;
     }
-    void *address = mmap(nullptr, sizeof(sc2_shared), PROT_READ | PROT_WRITE, MAP_SHARED, shared_fd, 0);
-    close(shared_fd);
+    void *address = mmap(nullptr, sizeof(sc2_shared), PROT_READ | PROT_WRITE, MAP_SHARED, program.shared_file, 0);
     if (address == MAP_FAILED) {
         failed("cannot map the host's shared memory");
+        files_close();
         return nullptr;
     }
     program.shared = address;
@@ -172,6 +193,7 @@ sc2_screen *sc2_open(void) {
     screen->tick_rate = DEFAULT_TICK_RATE;
     program.next_tick = now();
     tick_receive();
+    program.end_seen = screen->end_sequence;
     return screen;
 }
 
@@ -180,7 +202,15 @@ int sc2_tick(sc2_screen *screen) {
     tick_publish();
     tick_wait();
     tick_receive();
-    return !screen->closed;
+    return !screen->closed && screen->end_sequence == program.end_seen;
+}
+
+[[gnu::visibility("default")]]
+void sc2_wake(sc2_screen *screen) {
+    if (!program.shared || screen != &program.shared->screen)
+        return;
+    uint64_t one = 1;
+    write(program.input_event, &one, sizeof one);
 }
 
 [[gnu::visibility("default")]]
@@ -188,7 +218,5 @@ void sc2_close(sc2_screen *screen) {
     if (!program.shared || screen != &program.shared->screen)
         return;
     munmap(program.shared, sizeof(sc2_shared));
-    close(program.commit_event);
-    close(program.input_event);
-    program = (Program){};
+    files_close();
 }

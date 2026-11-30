@@ -43,7 +43,7 @@ jobs:
       - name: Download deps
         run: ./download-deps.sh
 
-      # No Wayland session here, so tests/run.sh skips the sc2host tests.
+      # No Wayland session here, so tests/run.sh skips the sc2 tests.
       - name: Build and test
         env:
           CC: clang-19
@@ -56,7 +56,7 @@ jobs:
         run: |
           name="sc2-${{ inputs.version }}-linux-x86_64"
           mkdir "$name"
-          cp build/sc2host build/libsc2.a build/libsc2.so include/sc2.h include/contract.md README.md "$name"/
+          cp build/sc2 build/libsc2.a build/libsc2.so include/sc2.h include/contract.md README.md "$name"/
           tar czf "$name.tar.gz" "$name"
           echo "ARCHIVE=$name.tar.gz" >> "$GITHUB_ENV"
 

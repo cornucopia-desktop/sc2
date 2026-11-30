@@ -1,4 +1,4 @@
-// A program that breaks the contract on purpose. tests/run.sh runs each mode under sc2host, which
+// A program that breaks the contract on purpose. tests/run.sh runs each mode under sc2, which
 // must keep running and exit with the program's status.
 //   garbage  writes random bytes over everything it owns, every tick
 //   stuck    leaves commit_sequence odd, as if it died halfway through a commit

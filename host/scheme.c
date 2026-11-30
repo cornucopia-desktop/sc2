@@ -43,8 +43,8 @@ static bool scheme_read(const char *path, uint32_t palette[16]) {
     return true;
 }
 
-// Reads the scheme a commit names when it names another file, or the file changed since the last
-// read. settings_update applies it at the next draw.
+// Reads the scheme at path when it is another file, or the file changed since the last read.
+// settings_update applies it at the next draw.
 void scheme_take(Host *host, const char *path) {
     Scheme     *scheme = &host->scheme;
     struct stat status = {};
@@ -57,5 +57,5 @@ void scheme_take(Host *host, const char *path) {
     scheme->read = S_ISREG(status.st_mode) && status.st_size <= SCHEME_SIZE_LIMIT
                 && scheme_read(path, scheme->palette);
     if (path[0] && !scheme->read)
-        fprintf(stderr, "sc2host: the program's scheme_path is not a readable base16 scheme; using the host's colors\n");
+        fprintf(stderr, "sc2: %s is not a readable base16 scheme; using the built-in colors\n", path);
 }

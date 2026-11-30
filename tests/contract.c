@@ -1,5 +1,6 @@
 // A minimal host using only the contract, running itself as the program. Protects what any host
 // relies on: whole commits, input waking an idle program, closed ending it, versions checked.
+#include <fcntl.h>
 #include <poll.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -30,28 +31,41 @@ static void check(bool passed, const char *requirement) {
 }
 
 static atomic_bool woken;
+static sc2_screen *opened;
 
 // The program's own thread: finishes its work while the program is idle, then wakes it.
 static void *worker_run(void *) {
     usleep(300000);
     atomic_store(&woken, true);
-    uint64_t one = 1;
-    write(atoi(getenv("SC2_INPUT_FD")), &one, sizeof one);
+    sc2_wake(opened);
     return nullptr;
 }
 
-// The program: shows what was typed, else "woken" once its thread is done, else "ready".
+// Whether a child the program starts would see the connection: a variable left, or an fd it inherits.
+static bool connection_leaks(const int files[3]) {
+    const char *names[] = {"SC2_SHARED_FD", "SC2_COMMIT_FD", "SC2_INPUT_FD"};
+    for (int index = 0; index < 3; index++)
+        if (getenv(names[index]) || !(fcntl(files[index], F_GETFD) & FD_CLOEXEC))
+            return true;
+    return false;
+}
+
+// The program: shows what was typed, else "woken" once its thread is done, else "ready", or
+// "leaks" when a child would see the connection.
 static int program_run(void) {
+    int files[] = {atoi(getenv("SC2_SHARED_FD")), atoi(getenv("SC2_COMMIT_FD")), atoi(getenv("SC2_INPUT_FD"))};
     sc2_screen *screen = sc2_open();
     if (!screen)
         return 1;
+    bool leaks = connection_leaks(files);
+    opened = screen;
     pthread_t worker;
     pthread_create(&worker, nullptr, worker_run, nullptr);
     while (sc2_tick(screen)) {
         uint32_t typed = screen->text_write_index;
         screen->nodes[0] = (sc2_node){.kind = SC2_NODE_CELLS, .columns = COLUMNS, .rows = 1,
                                       .content_width = COLUMNS, .content_height = 1};
-        const char *shown = atomic_load(&woken) ? "woken" : "ready";
+        const char *shown = leaks ? "leaks" : atomic_load(&woken) ? "woken" : "ready";
         for (int column = 0; column < COLUMNS; column++)
             screen->cells[column] = typed ? (column < (int)typed ? screen->text[column] : ' ')
                                           : (column < 5 ? (uint32_t)shown[column] : ' ');
@@ -67,6 +81,7 @@ static Hosted program_start(const char *self, uint32_t version) {
     hosted.shared = mmap(nullptr, sizeof(sc2_shared), PROT_READ | PROT_WRITE, MAP_SHARED, memory_file, 0);
     hosted.shared->header = (sc2_header){.magic = SC2_MAGIC, .version = version};
     hosted.shared->incoming.columns = COLUMNS;
+    hosted.shared->incoming.end_sequence = 3;  // ends from before the program opened; they must not end it
     hosted.shared->incoming.rows = 1;
     hosted.commit_event = eventfd(0, 0);
     hosted.input_event = eventfd(0, 0);
@@ -128,6 +143,15 @@ static void input_write(Hosted *hosted, const char *typed, bool closed) {
     write(hosted->input_event, &one, sizeof one);
 }
 
+// The host's end-guest key.
+static void end_write(Hosted *hosted) {
+    sequence_write_begin(&hosted->shared->header.input_sequence);
+    hosted->shared->incoming.end_sequence++;
+    sequence_write_end(&hosted->shared->header.input_sequence);
+    uint64_t one = 1;
+    write(hosted->input_event, &one, sizeof one);
+}
+
 static int exit_status(pid_t program_id) {
     int status;
     for (int waited = 0; waited < WAIT_MILLISECONDS; waited += 10) {
@@ -148,7 +172,7 @@ int main(int argument_count, char **arguments) {
     check(sc2_open() == nullptr, "a program without a host fails to open");
 
     Hosted hosted = program_start(arguments[0], SC2_VERSION);
-    check(commit_shows(&hosted, "ready   "), "the program's drawing arrives in a whole commit");
+    check(commit_shows(&hosted, "ready   "), "the program's drawing arrives in a whole commit, and no child it starts sees the connection");
     check(commit_shows(&hosted, "woken   "), "the program's own thread wakes it through the input eventfd");
 
     input_write(&hosted, "hi", false);
@@ -156,6 +180,11 @@ int main(int argument_count, char **arguments) {
 
     input_write(&hosted, "", true);
     check(exit_status(hosted.program_id) == 0, "closed ends the program");
+
+    Hosted ended = program_start(arguments[0], SC2_VERSION);
+    check(commit_shows(&ended, "ready   "), "an end from before the program opened does not end it");
+    end_write(&ended);
+    check(exit_status(ended.program_id) == 0, "the end-guest key ends the program");
 
     Hosted wrong_version = program_start(arguments[0], SC2_VERSION + 1);
     check(exit_status(wrong_version.program_id) == 1, "a program refuses another contract version");

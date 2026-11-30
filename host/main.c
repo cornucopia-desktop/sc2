@@ -1,4 +1,4 @@
-// sc2host PROGRAM [ARGUMENT...]: runs one sc*2 program and draws it in a Wayland window, panel or
+// sc2 PROGRAM [ARGUMENT...]: runs one sc*2 program and draws it in a Wayland window, panel or
 // popup, as the program asks.
 #include <fcntl.h>
 #include <sched.h>
@@ -24,7 +24,7 @@ enum {
 static Host host;
 
 bool failed(const char *reason) {
-    fprintf(stderr, "sc2host: %s\n", reason);
+    fprintf(stderr, "sc2: %s\n", reason);
     return false;
 }
 
@@ -68,12 +68,9 @@ static bool commit_take(Host *host, Commit *commit) {
     do {
         memcpy(commit->title, committed->title, sizeof commit->title);
         memcpy(commit->app_id, committed->app_id, sizeof commit->app_id);
-        memcpy(commit->font_path, committed->font_path, sizeof commit->font_path);
-        memcpy(commit->scheme_path, committed->scheme_path, sizeof commit->scheme_path);
         commit->paste_request = committed->paste_request;
         commit->paste_request_data = committed->paste_request_data;
         commit->copy_sequence = committed->copy_sequence;
-        commit->font_size = committed->font_size;
         commit->surface_columns = committed->surface_columns;
         commit->surface_rows = committed->surface_rows;
         commit->surface_kind = committed->surface_kind;
@@ -82,8 +79,6 @@ static bool commit_take(Host *host, Commit *commit) {
     } while (commit_read_retry(host, &read));
     commit->title[sizeof commit->title - 1] = 0;
     commit->app_id[sizeof commit->app_id - 1] = 0;
-    commit->font_path[sizeof commit->font_path - 1] = 0;
-    commit->scheme_path[sizeof commit->scheme_path - 1] = 0;
     return read.whole;
 }
 
@@ -179,9 +174,7 @@ static bool host_run(Host *host) {
         if (waiting[1].revents && read(host->commit_event, &count, sizeof count) > 0 && commit_take(host, &commit)) {
             clipboard_serve(host, &commit);
             window_name(host, commit.title, commit.app_id);
-            host->font_size_asked = commit.font_size;  // settings_update applies both at the next draw
-            memcpy(host->font_path_asked, commit.font_path, sizeof host->font_path_asked);
-            scheme_take(host, commit.scheme_path);
+            // (hole guest-replace :tags window :sev gap) no guest_sequence, and the five surface fields are read once per host; v7 reads them again at the first commit after guest_sequence moves, and makes the surface and swapchain again when they differ.
             placing = !host->window.named;
         }
         if (waiting[2].revents && read(host->repeat_timer, &count, sizeof count) > 0)
@@ -230,7 +223,8 @@ static int program_wait(Host *host) {
 int main(int argument_count, char **arguments) {
     int program = 1;
     if (argument_count <= program) {
-        fprintf(stderr, "usage: sc2host PROGRAM [ARGUMENT...]\n");
+        // (hole prompt :tags core :sev gap :needs (guest-replace)) with no program sc2 prints usage; it should show its one-line prompt (host/prompt.c), run what is typed as the guest, and come back when the guest exits.
+        fprintf(stderr, "usage: sc2 PROGRAM [ARGUMENT...]\n");
         return 2;
     }
     signal(SIGPIPE, SIG_IGN);  // a closed clipboard pipe fails with EPIPE instead
