@@ -14,7 +14,7 @@ enum { FONT_SIZE_LOWEST = 6, FONT_SIZE_HIGHEST = 200, ZOOM_STEP = 2 };  // pixel
 static const char config_path[] = "~/.config/sc2/sc2.conf";
 
 // DejaVu Sans Mono where Void and Arch, Debian, Fedora, openSUSE and Alpine put it.
-// (hole font-fallback-chain :tags text :sev gap) with no :font, sc2 takes the first of these that exists; it should take fontconfig's monospace, through dlopen of libfontconfig.so.1 so its FreeType never meets ours, else a built-in Go Mono cut to printable ASCII (13 KB, BSD-3), so sc2 always starts. Falling back says so once, naming the config to edit: "sc2: no font at PATH and none from fontconfig, so the built-in Go Mono; set :font in ~/.config/sc2/sc2.conf". oranger links this font.c and takes the same chain.
+// (hole font-fallback-chain :tags text :sev gap) with no :font, sc2 takes the first of these that exists; it should take :font, else a built-in Go Mono cut to printable ASCII (13 KB, BSD-3), so sc2 always starts, and these paths go. Falling back says so once, naming the config to edit: "sc2: no font at PATH, so the built-in Go Mono; set :font in ~/.config/sc2/sc2.conf". oranger links this font.c and takes the same fallback.
 static const char *const default_fonts[] = {
     "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
     "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
