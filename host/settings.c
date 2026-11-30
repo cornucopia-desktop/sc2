@@ -14,6 +14,7 @@ enum { FONT_SIZE_LOWEST = 6, FONT_SIZE_HIGHEST = 200, ZOOM_STEP = 2 };  // pixel
 static const char config_path[] = "~/.config/sc2/sc2.conf";
 
 // DejaVu Sans Mono where Void and Arch, Debian, Fedora, openSUSE and Alpine put it.
+// (hole font-fallback-chain :tags text :sev gap) with no :font, sc2 takes the first of these that exists; it should take fontconfig's monospace, through dlopen of libfontconfig.so.1 so its FreeType never meets ours, else a built-in Go Mono cut to printable ASCII (13 KB, BSD-3), so sc2 always starts. oranger links this font.c and takes the same chain.
 static const char *const default_fonts[] = {
     "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
     "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
@@ -27,6 +28,7 @@ static const char *const default_fonts[] = {
 static const Settings defaults = {
     .font_path = "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
     .font_size = 20,
+    // (hole built-in-gruvbox :tags config :sev gap) base16 default dark; it should be gruvbox-dark, as oranger's built-in scheme, and a :theme file that is missing should fall back quietly, only one that does not parse being said.
     .palette = {  // base16 default dark
         0x181818ff, 0x282828ff, 0x383838ff, 0x585858ff, 0xb8b8b8ff, 0xd8d8d8ff, 0xe8e8e8ff, 0xf8f8f8ff,
         0xab4642ff, 0xdc9656ff, 0xf7ca88ff, 0xa1b56cff, 0x86c1b9ff, 0x7cafc2ff, 0xba8bafff, 0xa16946ff,

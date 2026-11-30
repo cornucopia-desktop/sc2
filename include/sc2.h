@@ -85,6 +85,7 @@ typedef struct {
     // written by host, copied in at each tick
     uint32_t text[SC2_TEXT_CAPACITY];
     uint8_t  key_transitions[512];           // by scancode; odd means held
+    // (hole font-kind-to-guests :tags text :sev gap :needs font-fallback-chain) the built-in font has no path, and an empty one would stand in for it; a field should say whether the host draws a file's font or its built-in one.
     char     host_font_path[256];            // the host's font file, ends at the first 0, for glyphs drawn as images
     uint32_t composition[32];                // input method preview
     uint32_t host_palette[16];               // the host's colors, RGBA, base16 order, to build styles from
