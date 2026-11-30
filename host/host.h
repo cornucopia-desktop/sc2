@@ -226,6 +226,7 @@ typedef struct {
     uint16_t columns, rows;                    // the grid it was last drawn for
     uint32_t palette[16];                      // and the colors
     bool     shown;                            // no program runs, and the prompt has the window
+    bool     closing;                          // the end-guest key at the prompt: the window closes
 } Prompt;  // sc2's own line, where a command is typed
 
 enum { PROMPT_TYPING, PROMPT_RUN, PROMPT_CLOSE };

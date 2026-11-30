@@ -64,7 +64,8 @@ void keyboard_restart(Host *host) {
 }
 
 // The keys the contract keeps for the host, under Ctrl: =, + and - zoom, 0 zooms back, and Shift+Q
-// ends the guest, or sends SIGTERM to a program that never drew. True when scancode was one of them, which then ran.
+// ends the guest, sends SIGTERM to a program that never drew, or at the prompt closes the window.
+// True when scancode was one of them, which then ran.
 static bool reserved_key_run(Host *host, uint32_t scancode) {
     struct xkb_state *state = host->keyboard.state;
     if (xkb_state_mod_name_is_active(state, XKB_MOD_NAME_CTRL, XKB_STATE_MODS_EFFECTIVE) <= 0)
@@ -85,7 +86,9 @@ static bool reserved_key_run(Host *host, uint32_t scancode) {
     case XKB_KEY_q:
         if (!shift)
             return false;
-        if (host->program_id > 0 && !host->window.placed)  // never committed, so it reads no end_sequence
+        if (host->prompt.shown)
+            host->prompt.closing = true;
+        else if (host->program_id > 0 && !host->window.placed)  // never committed, so it reads no end_sequence
             kill(host->program_id, SIGTERM);
         else
             host->incoming->end_sequence++;

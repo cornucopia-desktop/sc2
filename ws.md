@@ -172,6 +172,8 @@ aligned GUIs, and anyone can write another host, as kitty, foot and ghostty are.
   hand-off goes back to the prompt, as a terminal goes back to its shell (user, 2026-11-29);
   `sc2 PROGRAM` starts with PROGRAM as the first guest. One that never commits is reported after
   it exits, `NAME: not an sc2 program (exit N)`; until then the end-guest key sends it SIGTERM.
+  A guest's end, a crash too, always comes back to the prompt; only `SC2_EXIT_CLOSE` takes the
+  window with it. The end-guest key at the prompt closes the window (user, 2026-11-30).
 - **Names.** The repo is `~/Projects/sc2` (was omni). The binary becomes `sc2`.
 - design.md still describes contract 6; it changes as each hole here is built.
 

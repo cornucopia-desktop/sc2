@@ -35,7 +35,7 @@ or popup as the program asks (`include/contract.md`, "Placement"). The window
 outlives it, as a terminal outlives what runs in it. A program can hand the
 window to the next one, or close it; one that just exits brings back sc2's
 prompt, a centered line where you type the next command (words split on
-spaces, no shell). Ctrl+D on an empty line closes the window. `sc2` alone
+spaces, no shell). Ctrl+D on an empty line, or Ctrl+Shift+Q, closes the window. `sc2` alone
 starts on the prompt. sc2 exits with the last program's exit status.
 
 ## A program
@@ -71,7 +71,8 @@ the clipboard and zoom, and `image` covers pixel nodes and dragging.
 ## Settings
 
 The host owns the font, size and colors; programs follow them. Ctrl+=, Ctrl+- and
-Ctrl+0 zoom, and Ctrl+Shift+Q ends the program; programs never see these keys.
+Ctrl+0 zoom, and Ctrl+Shift+Q ends the program, or at the prompt closes the window; programs
+never see these keys.
 sc2 reads `~/.config/sc2/sc2.conf`, and reads it again when it changes. `examples/sc2.conf`
 lists every value with its default. Without the file sc2 uses those defaults, and the default
 font is `/usr/share/fonts/TTF/DejaVuSansMono.ttf`; sc2 stops with an error if that is missing.

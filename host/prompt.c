@@ -130,6 +130,8 @@ static bool words_take(Host *host) {
 // Takes what was typed since the last call. Run: the command is in host->words.
 int prompt_update(Host *host) {
     Prompt *prompt = &host->prompt;
+    if (prompt->closing)
+        return PROMPT_CLOSE;
     const sc2_screen *incoming = host->incoming;
     bool changed = prompt->columns != incoming->columns || prompt->rows != incoming->rows
                 || memcmp(prompt->palette, host->settings.palette, sizeof prompt->palette) != 0;
