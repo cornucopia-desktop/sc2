@@ -5,6 +5,8 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
+#include "viewporter.h"
+
 #include "host.h"
 #include "uri_list.h"
 
@@ -375,10 +377,23 @@ static const struct wl_data_device_listener device_listener = {
     .selection = device_selection,
 };
 
+static void drag_icon_destroy(Clipboard *clipboard) {
+    if (clipboard->drag_icon_viewport)
+        wp_viewport_destroy(clipboard->drag_icon_viewport);
+    if (clipboard->drag_icon)
+        wl_surface_destroy(clipboard->drag_icon);
+    if (clipboard->drag_icon_buffer)
+        wl_buffer_destroy(clipboard->drag_icon_buffer);
+    clipboard->drag_icon_viewport = nullptr;
+    clipboard->drag_icon = nullptr;
+    clipboard->drag_icon_buffer = nullptr;
+}
+
 static void drag_end(Host *host) {
     Clipboard *clipboard = &host->clipboard;
     wl_data_source_destroy(clipboard->drag_source);
     clipboard->drag_source = nullptr;
+    drag_icon_destroy(clipboard);
     drag_over_show(host);
 }
 
@@ -405,9 +420,63 @@ static const struct wl_data_source_listener drag_listener = {
     .action = source_action,
 };
 
-// The paths the program's newest whole commit drags from the left press, as our uri-list. False
-// while that commit is from before the program saw this press, and when it drags nothing.
-static bool drag_take(Host *host, bool *current) {
+typedef struct {
+    uint32_t offset;
+    uint16_t width, height;
+    int16_t  left, top;
+    uint8_t  shown;
+} DragIcon;  // as one whole commit gave it
+
+// The icon's pixels from the program's own memory, premultiplied for wl_shm, on a surface of its
+// own; none when there is no image, it is too large or it runs past the pixel area.
+static void drag_icon_make(Host *host, DragIcon icon) {
+    Clipboard *clipboard = &host->clipboard;
+    uint64_t size = (uint64_t)icon.width * icon.height * 4;
+    if (!icon.shown || !host->globals.shared_memory || icon.width == 0 || icon.height == 0
+        || icon.width > SC2_DRAG_ICON_CAPACITY || icon.height > SC2_DRAG_ICON_CAPACITY || icon.offset % 4
+        || icon.offset > SC2_PIXEL_CAPACITY || size > SC2_PIXEL_CAPACITY - icon.offset)
+        return;
+    int file = memfd_create("sc2-drag-icon", MFD_CLOEXEC);
+    if (file < 0)
+        return;
+    uint8_t *mapped = MAP_FAILED;
+    if (ftruncate(file, (off_t)size) == 0)
+        mapped = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, file, 0);
+    if (mapped == MAP_FAILED) {
+        close(file);
+        return;
+    }
+    const uint8_t *source = &host->screen->pixels[icon.offset];
+    for (uint64_t index = 0; index < size; index += 4) {
+        uint32_t alpha = source[index + 3];
+        mapped[index + 0] = (uint8_t)(source[index + 2] * alpha / 255);  // ARGB8888 is B, G, R, A in memory
+        mapped[index + 1] = (uint8_t)(source[index + 1] * alpha / 255);
+        mapped[index + 2] = (uint8_t)(source[index + 0] * alpha / 255);
+        mapped[index + 3] = (uint8_t)alpha;
+    }
+    munmap(mapped, size);
+    struct wl_shm_pool *pool = wl_shm_create_pool(host->globals.shared_memory, file, (int32_t)size);
+    clipboard->drag_icon_buffer = wl_shm_pool_create_buffer(pool, 0, icon.width, icon.height, icon.width * 4,
+                                                            WL_SHM_FORMAT_ARGB8888);
+    wl_shm_pool_destroy(pool);
+    close(file);
+    uint32_t scale = host->font.scale;
+    clipboard->drag_icon = wl_compositor_create_surface(host->globals.compositor);
+    if (host->globals.viewporter) {
+        clipboard->drag_icon_viewport = wp_viewporter_get_viewport(host->globals.viewporter, clipboard->drag_icon);
+        wp_viewport_set_destination(clipboard->drag_icon_viewport, (int32_t)((icon.width * 120 + scale / 2) / scale),
+                                    (int32_t)((icon.height * 120 + scale / 2) / scale));
+    }
+    wl_surface_attach(clipboard->drag_icon, clipboard->drag_icon_buffer, 0, 0);
+    wl_surface_offset(clipboard->drag_icon, icon.left * 120 / (int32_t)scale, icon.top * 120 / (int32_t)scale);
+    wl_surface_damage_buffer(clipboard->drag_icon, 0, 0, INT32_MAX, INT32_MAX);
+    wl_surface_commit(clipboard->drag_icon);
+}
+
+// The paths the program's newest whole commit drags from the left press, as our uri-list, and
+// the icon it shows. False while that commit is from before the program saw this press, and
+// when it drags nothing.
+static bool drag_take(Host *host, bool *current, DragIcon *icon) {
     Clipboard *clipboard = &host->clipboard;
     const sc2_screen *committed = host->committed;
     uint8_t kind, press;
@@ -418,6 +487,8 @@ static bool drag_take(Host *host, bool *current) {
         press = committed->drag_press;
         length = drag_size(committed);
         memcpy(clipboard->drag_paths, committed->drag, length);
+        *icon = (DragIcon){committed->drag_icon_offset, committed->drag_icon_width, committed->drag_icon_height,
+                           committed->drag_icon_left, committed->drag_icon_top, committed->drag_icon_shown};
     } while (commit_read_retry(host, &read));
     *current = read.whole && press == host->incoming->mouse_transitions[SC2_MOUSE_LEFT];
     if (!*current || kind != SC2_DRAG_PATHS)
@@ -442,7 +513,8 @@ void drag_try(Host *host) {
         return;
     sends_close(clipboard, clipboard->dragged);
     bool current;
-    bool dragging = drag_take(host, &current);
+    DragIcon icon;
+    bool dragging = drag_take(host, &current, &icon);
     if (!current)
         return;  // the program's next commit tries again
     pointer->press_armed = false;
@@ -452,7 +524,10 @@ void drag_try(Host *host) {
     wl_data_source_add_listener(source, &drag_listener, host);
     wl_data_source_offer(source, uri_list_type);
     wl_data_source_set_actions(source, WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY | WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE);
-    wl_data_device_start_drag(clipboard->data_device, source, host->window.surface, nullptr, pointer->press_serial);
+    drag_icon_destroy(clipboard);
+    drag_icon_make(host, icon);
+    wl_data_device_start_drag(clipboard->data_device, source, host->window.surface, clipboard->drag_icon,
+                              pointer->press_serial);
     clipboard->drag_source = source;
     transition_set(&incoming->mouse_transitions[SC2_MOUSE_LEFT], false);
     drag_over_show(host);
@@ -508,6 +583,7 @@ void clipboard_detach(Host *host) {
         wl_data_source_destroy(clipboard->source);
     if (clipboard->drag_source)
         wl_data_source_destroy(clipboard->drag_source);
+    drag_icon_destroy(clipboard);
     wl_data_device_release(clipboard->data_device);
     munmap(clipboard->received, SC2_PASTE_CAPACITY + 1);
     munmap(clipboard->offered, SC2_COPY_CAPACITY);

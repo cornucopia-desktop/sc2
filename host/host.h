@@ -121,6 +121,9 @@ typedef struct {
     struct wl_data_offer  *drag;               // dragged over the window now
     struct wl_data_source *source;             // set while the copy owns the clipboard
     struct wl_data_source *drag_source;        // set while our drag runs
+    struct wl_surface     *drag_icon;          // by the pointer while our drag runs, when the program gave one
+    struct wp_viewport    *drag_icon_viewport; // shows the icon's pixels at the scale cells take
+    struct wl_buffer      *drag_icon_buffer;
     uint8_t *received;                         // bytes read so far; incoming gets them once complete
     uint8_t *offered;                          // the copy we offer, taken from one whole commit
     uint8_t *drag_paths;                       // our drag's paths, taken from one whole commit

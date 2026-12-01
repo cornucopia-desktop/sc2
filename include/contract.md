@@ -76,7 +76,11 @@ program only says what a drag would carry and what a drop would do.
 - **Our drag.** Each tick the program says what a left drag from the press now held carries:
   `drag_kind` `SC2_DRAG_PATHS`, the paths in `drag`, each absolute and ending in a 0, over
   `drag_length` bytes, and `drag_press` set to the `mouse_transitions[SC2_MOUSE_LEFT]` it saw,
-  so the host knows the drag is this press's. `SC2_DRAG_NONE` drags nothing. Once the press
+  so the host knows the drag is this press's. `SC2_DRAG_NONE` drags nothing. With
+  `drag_icon_shown` at 1, the drag shows by the pointer the image at `drag_icon_offset` in
+  `pixels`, `drag_icon_width` by `drag_icon_height`, each at most `SC2_DRAG_ICON_CAPACITY`, its
+  top left `drag_icon_left`, `drag_icon_top` pixels from the pointer. The host reads it as the
+  drag starts, so it is written by then; one past the pixel area shows nothing. Once the press
   moves half a cell, the host reads the newest whole commit: one from before the program saw
   the press waits for the next commit; one that drags nothing ends that press's chance. Paths
   that are not absolute, or do not end in a 0, drag nothing.

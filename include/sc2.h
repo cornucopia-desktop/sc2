@@ -14,6 +14,7 @@ enum {
     SC2_PASTE_CAPACITY = 67108864,     // 64 MB, a 4K screenshot as PNG
     SC2_COPY_CAPACITY  = 67108864,
     SC2_DRAG_CAPACITY  = 1048576,      // a drag's paths
+    SC2_DRAG_ICON_CAPACITY = 512,      // pixels a side of the image by the pointer while we drag
     SC2_CELL_CAPACITY  = 16777216,
     SC2_PIXEL_CAPACITY = 1073741824    // reserved address space; untouched pages cost nothing
 };
@@ -141,9 +142,13 @@ typedef struct {
 
     // the drag: what a left press drags once it moves, and what a drop over the window does
     uint32_t drag_length;                    // bytes of drag in use
+    uint32_t drag_icon_offset;               // into pixels, a multiple of 4: the image our drag shows by the pointer
+    uint16_t drag_icon_width, drag_icon_height;  // pixels, each at most SC2_DRAG_ICON_CAPACITY
+    int16_t  drag_icon_left, drag_icon_top;  // pixels from the pointer to its top left corner
     uint8_t  drag_kind;                      // SC2_DRAG_
     uint8_t  drag_press;                     // mouse_transitions[SC2_MOUSE_LEFT] when drag was written, so it is this press's
     uint8_t  drop_preference;                // SC2_ACTION_ a drop at drag_column, drag_row takes; SC2_ACTION_NONE refuses it
+    uint8_t  drag_icon_shown;                // 1: our drag shows the drag_icon_ image, read as it starts
 
     // what the host does once the program exits
     char     exit_command[SC2_EXIT_COMMAND_CAPACITY];  // SC2_EXIT_HAND_OFF: words, each ending in a 0
@@ -159,7 +164,7 @@ typedef struct {
 // SC2_SHARED_FD, a memfd holding sc2_shared; SC2_COMMIT_FD, an eventfd the program writes after
 // each commit; SC2_INPUT_FD, an eventfd the host writes after input changes.
 
-enum { SC2_MAGIC = 0x322a6373, SC2_VERSION = 10 };  // magic is "sc*2" in memory
+enum { SC2_MAGIC = 0x322a6373, SC2_VERSION = 11 };  // magic is "sc*2" in memory
 
 // A region's sequence is odd while its writer writes it. A reader that saw an odd or changed
 // sequence across its read saw a torn region, and reads again.
