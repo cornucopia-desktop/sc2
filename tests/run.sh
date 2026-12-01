@@ -20,6 +20,11 @@ if [ -n "$extra" ]; then
     exit 1
 fi
 
+echo "the uri-list a drag sends and a drop is read from"
+"${CC:-clang}" -std=c23 -Wall -Wextra -fsanitize=address,undefined -I "$ROOT/host" \
+    "$ROOT/tests/uri_list.c" "$ROOT/host/uri_list.c" -o "$BUILD/uri_list"
+"$BUILD/uri_list"
+
 echo "the contract between libsc2 and a host"
 "${CC:-clang}" -std=c23 -D_GNU_SOURCE -Wall -Wextra -I "$ROOT/include" -I "$ROOT/libsc2" \
     "$ROOT/tests/contract.c" "$BUILD/libsc2.a" -o "$BUILD/contract"
