@@ -84,6 +84,9 @@ typedef struct {
     struct wl_cursor_image           *cursor_image;
     uint32_t axis_source;                      // of the current pointer frame
     double   wheel_remainder;                  // eighths not yet in wheel_total
+    uint32_t press_serial;                     // of the left press a drag starts from
+    int16_t  press_column, press_row;          // eighths, where that press was
+    bool     press_armed;                      // held since, and neither a drag nor refused one yet
     bool     inside;                           // the mouse is over the window
 } Pointer;
 
@@ -99,32 +102,42 @@ typedef struct {
     uint32_t length;                           // bytes read so far
     int16_t  drop_column, drop_row;            // eighths, where the drop happened
     uint8_t  drop_node;
+    uint8_t  drop_action;                      // SC2_ACTION_ the compositor chose
     uint8_t  data;                             // SC2_DATA_ bit
     uint8_t  source;                           // SC2_PASTE_CLIPBOARD or SC2_PASTE_DROP
     bool     active;
 } Receive;  // the paste or drop being read
 
 typedef struct {
-    int      pipe;
+    const uint8_t *bytes;                      // the copy offered, or our drag's uri-list
+    uint32_t total;                            // of bytes
     uint32_t length;                           // bytes written so far
-} Send;  // another client reading our copy
+    int      pipe;
+} Send;  // another client reading our copy or drag
 
 typedef struct {
     struct wl_data_device *data_device;
     struct wl_data_offer  *selection;          // the clipboard now
     struct wl_data_offer  *drag;               // dragged over the window now
     struct wl_data_source *source;             // set while the copy owns the clipboard
+    struct wl_data_source *drag_source;        // set while our drag runs
     uint8_t *received;                         // bytes read so far; incoming gets them once complete
     uint8_t *offered;                          // the copy we offer, taken from one whole commit
+    uint8_t *drag_paths;                       // our drag's paths, taken from one whole commit
+    uint8_t *dragged;                          // them as the uri-list our drag sends
     Receive  receive;
     Send     sends[SEND_CAPACITY];
     uint32_t send_count;
     uint32_t paste_request;                    // last request served
     uint32_t copy_sequence;                    // last copy offered
     uint32_t copy_length;                      // of offered
+    uint32_t dragged_length;
+    uint32_t drag_serial;                      // of the enter of the drag over the window
     uint16_t newest_types;                     // a bit per data_types row, of the offer just announced
     uint16_t selection_types, drag_types;
     int16_t  drag_column, drag_row;            // eighths
+    uint8_t  drag_action;                      // SC2_ACTION_ the compositor chose for the drag over the window
+    uint8_t  drop_preference;                  // SC2_ACTION_, as the program last committed it
 } Clipboard;
 
 typedef struct {
@@ -215,6 +228,7 @@ typedef struct {
     uint16_t surface_columns, surface_rows;
     uint8_t  surface_kind, surface_position, surface_close_on_leave;
     uint8_t  paste_request_data;
+    uint8_t  drop_preference;
 } Commit;  // the small fields of one whole commit that the host acts on
 
 enum { PROMPT_CAPACITY = 1024 };  // codepoints typed
@@ -358,6 +372,7 @@ void   clipboard_serve(Host *host, const Commit *commit);
 size_t clipboard_poll(const Host *host, struct pollfd *waiting);
 void   clipboard_transfer(Host *host);
 void   clipboard_restart(Host *host);
+void   drag_try(Host *host);
 
 // install.c
 int install(void);

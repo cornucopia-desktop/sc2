@@ -71,6 +71,7 @@ static bool commit_take(Host *host, Commit *commit) {
         memcpy(commit->app_id, committed->app_id, sizeof commit->app_id);
         commit->paste_request = committed->paste_request;
         commit->paste_request_data = committed->paste_request_data;
+        commit->drop_preference = committed->drop_preference;
         commit->copy_sequence = committed->copy_sequence;
         commit->surface_columns = committed->surface_columns;
         commit->surface_rows = committed->surface_rows;

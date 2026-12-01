@@ -266,7 +266,16 @@ _No holes match this query._
 
 ## Workstream K: clipboard and drop
 
-Not tried yet: text dropped from a browser, dragging out of the window, primary selection.
+Not tried yet: text dropped from a browser, primary selection.
+
+Decided 2026-12-01 (file drags, for pearuser):
+- A drag is state on both sides: the program says what a left drag from the held press carries
+  (`drag`, `drag_kind`, `drag_press`) and what a drop does (`drop_preference`); the host owns the
+  gesture and the serial, and reports a drag over the window as input. No request counter.
+- The contract speaks paths: the host writes and reads the uri-lists. A drop of local files
+  arrives as `SC2_DATA_PATHS`.
+- The receiver moves the files; the dragging side deletes nothing.
+- A program takes no drops until it sets `drop_preference`.
 
 Decided 2026-11-14:
 - A drop takes the first `data_types` row its offer has: uri-list, then images, then text,

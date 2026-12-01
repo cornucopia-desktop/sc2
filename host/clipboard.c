@@ -1,10 +1,15 @@
 #include <errno.h>
 #include <fcntl.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <unistd.h>
 
 #include "host.h"
+#include "uri_list.h"
+
+enum { DRAG_DISTANCE = 4 };  // eighths a left press moves before it drags
+static const char uri_list_type[] = "text/uri-list";
 
 typedef struct {
     const char *mime_type;
@@ -55,21 +60,30 @@ static void receive_close(Receive *receive, bool arrived) {
     *receive = (Receive){};
 }
 
-// Every request and every drop gets one answer: the bytes, or none when the read failed.
+// Every request and every drop gets one answer: the bytes, or none when the read failed. A dropped
+// uri-list of local files arrives as their paths.
 static void receive_end(Host *host, bool arrived) {
     Clipboard *clipboard = &host->clipboard;
     Receive *receive = &clipboard->receive;
     sc2_screen *incoming = host->incoming;
     uint32_t length = arrived ? receive->length : 0;
-    if (length)
+    uint8_t data = receive->data;
+    size_t paths_length;
+    if (receive->source == SC2_PASTE_DROP && data == SC2_DATA_URI_LIST && length
+        && uri_list_decode(clipboard->received, length, incoming->paste, &paths_length)) {
+        length = (uint32_t)paths_length;
+        data = SC2_DATA_PATHS;
+    } else if (length) {
         memcpy(incoming->paste, clipboard->received, length);
+    }
     incoming->paste_length = length;
-    incoming->paste_data = receive->data;
+    incoming->paste_data = data;
     incoming->paste_source = receive->source;
     if (receive->source == SC2_PASTE_DROP) {
         incoming->drop_column = receive->drop_column;
         incoming->drop_row = receive->drop_row;
         incoming->drop_node = receive->drop_node;
+        incoming->drop_action = receive->drop_action;
     }
     incoming->paste_sequence++;
     receive_close(receive, arrived);
@@ -121,15 +135,24 @@ static void send_close(Clipboard *clipboard, uint32_t index) {
     clipboard->sends[index] = clipboard->sends[--clipboard->send_count];
 }
 
+// Cuts off every send of bytes, which are about to change.
+static void sends_close(Clipboard *clipboard, const uint8_t *bytes) {
+    for (uint32_t index = 0; index < clipboard->send_count;)
+        if (clipboard->sends[index].bytes == bytes)
+            send_close(clipboard, index);
+        else
+            index++;
+}
+
 // Writes what each pipe takes now.
 static void sends_write(Clipboard *clipboard) {
     for (uint32_t index = 0; index < clipboard->send_count;) {
         Send *send = &clipboard->sends[index];
         ssize_t count = -1;
-        while (send->length < clipboard->copy_length
-               && (count = write(send->pipe, clipboard->offered + send->length, clipboard->copy_length - send->length)) > 0)
+        while (send->length < send->total
+               && (count = write(send->pipe, send->bytes + send->length, send->total - send->length)) > 0)
             send->length += count;
-        bool waiting = send->length < clipboard->copy_length && count < 0 && errno == EAGAIN;
+        bool waiting = send->length < send->total && count < 0 && errno == EAGAIN;
         if (waiting)
             index++;
         else
@@ -137,14 +160,18 @@ static void sends_write(Clipboard *clipboard) {
     }
 }
 
-static void source_send(void *data, struct wl_data_source *, const char *, int32_t pipe) {
-    Clipboard *clipboard = &((Host *)data)->clipboard;
+static void send_add(Clipboard *clipboard, int32_t pipe, const uint8_t *bytes, uint32_t total) {
     if (clipboard->send_count == SEND_CAPACITY) {
         close(pipe);
         return;
     }
     fcntl(pipe, F_SETFL, O_NONBLOCK);
-    clipboard->sends[clipboard->send_count++] = (Send){.pipe = pipe};
+    clipboard->sends[clipboard->send_count++] = (Send){.bytes = bytes, .total = total, .pipe = pipe};
+}
+
+static void source_send(void *data, struct wl_data_source *, const char *, int32_t pipe) {
+    Clipboard *clipboard = &((Host *)data)->clipboard;
+    send_add(clipboard, pipe, clipboard->offered, clipboard->copy_length);
 }
 
 // Another client took the clipboard.
@@ -172,8 +199,7 @@ static const struct wl_data_source_listener source_listener = {
 static bool copy_take(Host *host, uint8_t *copy_data) {
     Clipboard *clipboard = &host->clipboard;
     const sc2_screen *committed = host->committed;
-    while (clipboard->send_count)
-        send_close(clipboard, 0);
+    sends_close(clipboard, clipboard->offered);
     CommitRead read = commit_read_begin(host);
     do {
         *copy_data = committed->copy_data;
@@ -207,8 +233,25 @@ static void offer_type(void *data, struct wl_data_offer *, const char *mime_type
             clipboard->newest_types |= 1u << row;
 }
 
+static uint32_t wayland_action(uint8_t action) {
+    if (action == SC2_ACTION_COPY)
+        return WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY;
+    if (action == SC2_ACTION_MOVE)
+        return WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE;
+    return WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE;
+}
+
 static void offer_source_actions(void *, struct wl_data_offer *, uint32_t) {}
-static void offer_action(void *, struct wl_data_offer *, uint32_t) {}
+
+// Only a drag's offer is told an action.
+static void offer_action(void *data, struct wl_data_offer *offer, uint32_t action) {
+    Clipboard *clipboard = &((Host *)data)->clipboard;
+    if (offer != clipboard->drag)
+        return;
+    clipboard->drag_action = action == WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE ? SC2_ACTION_MOVE
+                           : action == WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY ? SC2_ACTION_COPY
+                           : SC2_ACTION_NONE;
+}
 
 static const struct wl_data_offer_listener offer_listener = {
     .offer = offer_type,
@@ -233,38 +276,69 @@ static void device_selection(void *data, struct wl_data_device *, struct wl_data
     host->incoming->paste_offered = data_bits(clipboard->selection_types);
 }
 
+// incoming's drag fields from the drag over the window, if any.
+static void drag_over_show(Host *host) {
+    const Clipboard *clipboard = &host->clipboard;
+    sc2_screen *incoming = host->incoming;
+    bool over = clipboard->drag != nullptr;
+    incoming->dragged_over = over;
+    incoming->drag_offered = over ? data_bits(clipboard->drag_types) : 0;
+    incoming->drag_column = clipboard->drag_column;
+    incoming->drag_row = clipboard->drag_row;
+    incoming->drag_node = over ? node_at(host->placements, clipboard->drag_column, clipboard->drag_row) : SC2_MOUSE_OUTSIDE;
+    incoming->drag_running = clipboard->drag_source != nullptr;
+}
+
 static void drag_move(Host *host, wl_fixed_t x, wl_fixed_t y) {
     Clipboard *clipboard = &host->clipboard;
     clipboard->drag_column = fixed_to_eighths(x, host->font.cell_width, host->font.scale);
     clipboard->drag_row = fixed_to_eighths(y, host->font.cell_height, host->font.scale);
+    drag_over_show(host);
 }
 
-static void drag_discard(Clipboard *clipboard) {
+static void drag_discard(Host *host) {
+    Clipboard *clipboard = &host->clipboard;
     if (clipboard->drag)
         wl_data_offer_destroy(clipboard->drag);
     clipboard->drag = nullptr;
+    drag_over_show(host);
 }
 
-// A drag of nothing we know is refused here, so it never drops.
+// The drag over the window is taken as the program's drop_preference says, copy or move, the
+// compositor choosing between them by its keys. A drag the program refuses, or of nothing we
+// know, never drops here.
+static void drag_accept(Host *host) {
+    Clipboard *clipboard = &host->clipboard;
+    struct wl_data_offer *offer = clipboard->drag;
+    if (!offer)
+        return;
+    int row = data_type_find(clipboard->drag_types, DATA_ANY);
+    bool taken = row >= 0 && clipboard->drop_preference != SC2_ACTION_NONE;
+    wl_data_offer_accept(offer, clipboard->drag_serial, taken ? data_types[row].mime_type : nullptr);
+    if (wl_data_offer_get_version(offer) < 3)
+        return;
+    uint32_t both = WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY | WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE;
+    wl_data_offer_set_actions(offer, taken ? both : WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE,
+                              taken ? wayland_action(clipboard->drop_preference) : WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE);
+}
+
 static void device_enter(void *data, struct wl_data_device *, uint32_t serial, struct wl_surface *,
                          wl_fixed_t x, wl_fixed_t y, struct wl_data_offer *offer) {
     Host *host = data;
     Clipboard *clipboard = &host->clipboard;
-    drag_discard(clipboard);
+    drag_discard(host);
     if (!offer)
         return;
     clipboard->drag = offer;
     clipboard->drag_types = clipboard->newest_types;
-    int row = data_type_find(clipboard->drag_types, DATA_ANY);
-    wl_data_offer_accept(offer, serial, row < 0 ? nullptr : data_types[row].mime_type);
-    if (wl_data_offer_get_version(offer) >= 3)
-        wl_data_offer_set_actions(offer, WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY,
-                                  WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY);
+    clipboard->drag_serial = serial;
+    clipboard->drag_action = SC2_ACTION_NONE;
+    drag_accept(host);
     drag_move(host, x, y);
 }
 
 static void device_leave(void *data, struct wl_data_device *) {
-    drag_discard(&((Host *)data)->clipboard);
+    drag_discard(data);
 }
 
 static void device_motion(void *data, struct wl_data_device *, uint32_t, wl_fixed_t x, wl_fixed_t y) {
@@ -285,8 +359,10 @@ static void device_drop(void *data, struct wl_data_device *) {
         .drop_column = clipboard->drag_column,
         .drop_row = clipboard->drag_row,
         .drop_node = node_at(host->placements, clipboard->drag_column, clipboard->drag_row),
+        .drop_action = wl_data_offer_get_version(clipboard->drag) >= 3 ? clipboard->drag_action : SC2_ACTION_COPY,
     };
     clipboard->drag = nullptr;
+    drag_over_show(host);
     receive_start(host, request, request.dropped, row);
 }
 
@@ -299,18 +375,118 @@ static const struct wl_data_device_listener device_listener = {
     .selection = device_selection,
 };
 
+static void drag_end(Host *host) {
+    Clipboard *clipboard = &host->clipboard;
+    wl_data_source_destroy(clipboard->drag_source);
+    clipboard->drag_source = nullptr;
+    drag_over_show(host);
+}
+
+static void drag_send(void *data, struct wl_data_source *, const char *, int32_t pipe) {
+    Clipboard *clipboard = &((Host *)data)->clipboard;
+    send_add(clipboard, pipe, clipboard->dragged, clipboard->dragged_length);
+}
+
+static void drag_cancelled(void *data, struct wl_data_source *) {
+    drag_end(data);
+}
+
+// The receiver moves or copies the files itself, so a move deletes nothing here.
+static void drag_finished(void *data, struct wl_data_source *) {
+    drag_end(data);
+}
+
+static const struct wl_data_source_listener drag_listener = {
+    .target = source_target,
+    .send = drag_send,
+    .cancelled = drag_cancelled,
+    .dnd_drop_performed = source_drop_performed,
+    .dnd_finished = drag_finished,
+    .action = source_action,
+};
+
+// The paths the program's newest whole commit drags from the left press, as our uri-list. False
+// while that commit is from before the program saw this press, and when it drags nothing.
+static bool drag_take(Host *host, bool *current) {
+    Clipboard *clipboard = &host->clipboard;
+    const sc2_screen *committed = host->committed;
+    uint8_t kind, press;
+    uint32_t length;
+    CommitRead read = commit_read_begin(host);
+    do {
+        kind = committed->drag_kind;
+        press = committed->drag_press;
+        length = drag_size(committed);
+        memcpy(clipboard->drag_paths, committed->drag, length);
+    } while (commit_read_retry(host, &read));
+    *current = read.whole && press == host->incoming->mouse_transitions[SC2_MOUSE_LEFT];
+    if (!*current || kind != SC2_DRAG_PATHS)
+        return false;
+    size_t list_length;
+    if (!uri_list_encode(clipboard->drag_paths, length, clipboard->dragged, &list_length))
+        return false;
+    clipboard->dragged_length = (uint32_t)list_length;
+    return true;
+}
+
+// Once the left press has moved far enough, starts our drag of what the program says that press
+// carries. The drag takes the button, so the press is released here.
+void drag_try(Host *host) {
+    Pointer *pointer = &host->pointer;
+    Clipboard *clipboard = &host->clipboard;
+    sc2_screen *incoming = host->incoming;
+    int32_t moved_columns = incoming->mouse_column - pointer->press_column;
+    int32_t moved_rows = incoming->mouse_row - pointer->press_row;
+    if (!pointer->press_armed || !clipboard->data_device || clipboard->drag_source
+        || (abs(moved_columns) < DRAG_DISTANCE && abs(moved_rows) < DRAG_DISTANCE))
+        return;
+    sends_close(clipboard, clipboard->dragged);
+    bool current;
+    bool dragging = drag_take(host, &current);
+    if (!current)
+        return;  // the program's next commit tries again
+    pointer->press_armed = false;
+    if (!dragging)
+        return;
+    struct wl_data_source *source = wl_data_device_manager_create_data_source(host->globals.data_device_manager);
+    wl_data_source_add_listener(source, &drag_listener, host);
+    wl_data_source_offer(source, uri_list_type);
+    wl_data_source_set_actions(source, WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY | WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE);
+    wl_data_device_start_drag(clipboard->data_device, source, host->window.surface, nullptr, pointer->press_serial);
+    clipboard->drag_source = source;
+    transition_set(&incoming->mouse_transitions[SC2_MOUSE_LEFT], false);
+    drag_over_show(host);
+}
+
+static void *buffer_map(size_t size) {
+    return mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+}
+
+enum { DRAGGED_CAPACITY = URI_LIST_SIZE((size_t)SC2_DRAG_CAPACITY) };
+
 void clipboard_attach(Host *host) {
     Clipboard *clipboard = &host->clipboard;
     if (!host->globals.data_device_manager)
         return;
-    void *received = mmap(nullptr, SC2_PASTE_CAPACITY + 1, PROT_READ | PROT_WRITE,
-                          MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
-    void *offered = mmap(nullptr, SC2_COPY_CAPACITY, PROT_READ | PROT_WRITE,
-                         MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
-    if (received == MAP_FAILED || offered == MAP_FAILED)
+    void *received = buffer_map(SC2_PASTE_CAPACITY + 1);
+    void *offered = buffer_map(SC2_COPY_CAPACITY);
+    void *drag_paths = buffer_map(SC2_DRAG_CAPACITY);
+    void *dragged = buffer_map(DRAGGED_CAPACITY);
+    if (received == MAP_FAILED || offered == MAP_FAILED || drag_paths == MAP_FAILED || dragged == MAP_FAILED) {
+        if (received != MAP_FAILED)
+            munmap(received, SC2_PASTE_CAPACITY + 1);
+        if (offered != MAP_FAILED)
+            munmap(offered, SC2_COPY_CAPACITY);
+        if (drag_paths != MAP_FAILED)
+            munmap(drag_paths, SC2_DRAG_CAPACITY);
+        if (dragged != MAP_FAILED)
+            munmap(dragged, DRAGGED_CAPACITY);
         return;
+    }
     clipboard->received = received;
     clipboard->offered = offered;
+    clipboard->drag_paths = drag_paths;
+    clipboard->dragged = dragged;
     clipboard->data_device = wl_data_device_manager_get_data_device(host->globals.data_device_manager,
                                                                     host->globals.seat);
     wl_data_device_add_listener(clipboard->data_device, &device_listener, host);
@@ -324,14 +500,19 @@ void clipboard_detach(Host *host) {
         receive_end(host, false);
     while (clipboard->send_count)
         send_close(clipboard, 0);
-    drag_discard(clipboard);
+    if (clipboard->drag)
+        wl_data_offer_destroy(clipboard->drag);
     if (clipboard->selection)
         wl_data_offer_destroy(clipboard->selection);
     if (clipboard->source)
         wl_data_source_destroy(clipboard->source);
+    if (clipboard->drag_source)
+        wl_data_source_destroy(clipboard->drag_source);
     wl_data_device_release(clipboard->data_device);
     munmap(clipboard->received, SC2_PASTE_CAPACITY + 1);
     munmap(clipboard->offered, SC2_COPY_CAPACITY);
+    munmap(clipboard->drag_paths, SC2_DRAG_CAPACITY);
+    munmap(clipboard->dragged, DRAGGED_CAPACITY);
     *clipboard = (Clipboard){};
 }
 
@@ -348,18 +529,27 @@ void clipboard_serve(Host *host, const Commit *commit) {
         if (copy_take(host, &copy_data))
             copy_offer(host, copy_data);
     }
+    if (commit->drop_preference != clipboard->drop_preference) {
+        clipboard->drop_preference = commit->drop_preference;
+        drag_accept(host);
+    }
+    drag_try(host);
 }
 
 // Inside an input section, for a new program on zeroed memory. A paste in flight is dropped, since
 // the program that asked is gone; the serve trackers match the zeroed commit, and the clipboard's
-// types show again. The copy stays offered, as a terminal's does once its program exits.
+// types show again. The copy stays offered, as a terminal's does once its program exits, and a
+// drag over the window shows again, refused until the new program takes drops.
 void clipboard_restart(Host *host) {
     Clipboard *clipboard = &host->clipboard;
     if (clipboard->receive.active)
         receive_close(&clipboard->receive, false);
     clipboard->paste_request = 0;
     clipboard->copy_sequence = 0;
+    clipboard->drop_preference = SC2_ACTION_NONE;
     host->incoming->paste_offered = data_bits(clipboard->selection_types);
+    drag_accept(host);
+    drag_over_show(host);
 }
 
 size_t clipboard_poll(const Host *host, struct pollfd *waiting) {

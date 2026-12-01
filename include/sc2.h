@@ -13,6 +13,7 @@ enum {
     SC2_TEXT_CAPACITY  = 4096,         // codepoints in the typed text ring
     SC2_PASTE_CAPACITY = 67108864,     // 64 MB, a 4K screenshot as PNG
     SC2_COPY_CAPACITY  = 67108864,
+    SC2_DRAG_CAPACITY  = 1048576,      // a drag's paths
     SC2_CELL_CAPACITY  = 16777216,
     SC2_PIXEL_CAPACITY = 1073741824    // reserved address space; untouched pages cost nothing
 };
@@ -42,10 +43,14 @@ typedef struct {
 
 enum { SC2_NODE_EMPTY, SC2_NODE_CELLS, SC2_NODE_PIXELS };
 enum { SC2_PASTE_CLIPBOARD, SC2_PASTE_DROP };
+// SC2_DATA_PATHS: local files, each an absolute path ending in a 0; a drop of a uri-list of local
+// files arrives as it.
 enum {
     SC2_DATA_TEXT = 1, SC2_DATA_URI_LIST = 2, SC2_DATA_HTML = 4, SC2_DATA_PNG = 8,
-    SC2_DATA_JPEG = 16, SC2_DATA_WEBP = 32, SC2_DATA_AVIF = 64
+    SC2_DATA_JPEG = 16, SC2_DATA_WEBP = 32, SC2_DATA_AVIF = 64, SC2_DATA_PATHS = 128
 };
+enum { SC2_DRAG_NONE, SC2_DRAG_PATHS };  // what a left drag carries
+enum { SC2_ACTION_NONE, SC2_ACTION_COPY, SC2_ACTION_MOVE };  // what a drop does
 
 // mouse_transitions index: evdev BTN_LEFT to BTN_TASK
 enum {
@@ -83,6 +88,7 @@ typedef struct {
     sc2_cell cells[SC2_CELL_CAPACITY];
     uint8_t  paste[SC2_PASTE_CAPACITY];      // written by host
     uint8_t  copy[SC2_COPY_CAPACITY];        // written by program
+    uint8_t  drag[SC2_DRAG_CAPACITY];        // written by program: SC2_DRAG_PATHS's paths, each ending in a 0
 
     // written by host, copied in at each tick
     uint32_t text[SC2_TEXT_CAPACITY];
@@ -100,8 +106,14 @@ typedef struct {
     uint16_t cell_width, cell_height;        // device pixels; an image with this many per cell draws 1:1
     int16_t  mouse_column, mouse_row;        // eighths of a cell
     int16_t  drop_column, drop_row;          // eighths, where the drop happened
+    int16_t  drag_column, drag_row;          // eighths, where a drag over the window is
     uint8_t  mouse_node;                     // topmost node under the mouse, or SC2_MOUSE_OUTSIDE
     uint8_t  drop_node;
+    uint8_t  drop_action;                    // SC2_ACTION_ the drop took
+    uint8_t  drag_node;
+    uint8_t  dragged_over;                   // 1 while a drag, any program's, is over the window
+    uint8_t  drag_offered;                   // SC2_DATA_ bits that drag offers
+    uint8_t  drag_running;                   // 1 from our drag's start, which releases the left button, to its end
     uint8_t  paste_offered;                  // SC2_DATA_ bits on the clipboard now
     uint8_t  paste_source;                   // SC2_PASTE_CLIPBOARD or SC2_PASTE_DROP
     uint8_t  paste_data;                     // one SC2_DATA_ bit
@@ -127,6 +139,12 @@ typedef struct {
     uint8_t  paste_request_data;             // one SC2_DATA_ bit from paste_offered
     uint8_t  copy_data;                      // SC2_DATA_ bits the copy is offered as
 
+    // the drag: what a left press drags once it moves, and what a drop over the window does
+    uint32_t drag_length;                    // bytes of drag in use
+    uint8_t  drag_kind;                      // SC2_DRAG_
+    uint8_t  drag_press;                     // mouse_transitions[SC2_MOUSE_LEFT] when drag was written, so it is this press's
+    uint8_t  drop_preference;                // SC2_ACTION_ a drop at drag_column, drag_row takes; SC2_ACTION_NONE refuses it
+
     // what the host does once the program exits
     char     exit_command[SC2_EXIT_COMMAND_CAPACITY];  // SC2_EXIT_HAND_OFF: words, each ending in a 0
     uint16_t exit_command_length;            // bytes of exit_command in use
@@ -141,7 +159,7 @@ typedef struct {
 // SC2_SHARED_FD, a memfd holding sc2_shared; SC2_COMMIT_FD, an eventfd the program writes after
 // each commit; SC2_INPUT_FD, an eventfd the host writes after input changes.
 
-enum { SC2_MAGIC = 0x322a6373, SC2_VERSION = 9 };  // magic is "sc*2" in memory
+enum { SC2_MAGIC = 0x322a6373, SC2_VERSION = 10 };  // magic is "sc*2" in memory
 
 // A region's sequence is odd while its writer writes it. A reader that saw an odd or changed
 // sequence across its read saw a torn region, and reads again.

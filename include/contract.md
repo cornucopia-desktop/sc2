@@ -32,7 +32,7 @@ The host:
 | `committed` | the program, at each tick | the host |
 
 In `sc2_screen`, the fields from `key_transitions` up to `nodes` are input. The fields from
-`nodes` to the end, the cells of each cell node, and `copy` belong to the program.
+`nodes` to the end, the cells of each cell node, `copy` and `drag` belong to the program.
 
 ## Sequences
 
@@ -45,7 +45,8 @@ again. Neither side waits for the other in any other way. `libsc2/contract.h` ha
 ## Commits
 
 At each tick that changed something, the program copies into `committed`: the fields from
-`nodes` to the end, the cells of every cell node, and `copy` when `copy_sequence` changed.
+`nodes` to the end, the cells of every cell node, the `drag_length` bytes of `drag`, and `copy`
+when `copy_sequence` changed.
 Then it writes 1 to the commit eventfd. A tick that changed nothing commits nothing.
 
 The host takes nodes and cells from `committed`. It takes images from `screen.pixels`, which
@@ -66,6 +67,33 @@ program starts never sees the connection.
 - Paste: the host writes the bytes into `paste`, then `paste_length`, `paste_data` and
   `paste_source`, then bumps `paste_sequence`. Every request and every drop gets exactly one
   answer, and `paste_length` 0 means it failed.
+
+## Drag and drop
+
+A drag is state on both sides, never a request. The host owns the gesture and the serials; the
+program only says what a drag would carry and what a drop would do.
+
+- **Our drag.** Each tick the program says what a left drag from the press now held carries:
+  `drag_kind` `SC2_DRAG_PATHS`, the paths in `drag`, each absolute and ending in a 0, over
+  `drag_length` bytes, and `drag_press` set to the `mouse_transitions[SC2_MOUSE_LEFT]` it saw,
+  so the host knows the drag is this press's. `SC2_DRAG_NONE` drags nothing. Once the press
+  moves half a cell, the host reads the newest whole commit: one from before the program saw
+  the press waits for the next commit; one that drags nothing ends that press's chance. Paths
+  that are not absolute, or do not end in a 0, drag nothing.
+- **While it runs.** The compositor takes the button, so the host releases it in
+  `mouse_transitions` as the drag starts and sets `drag_running`, cleared when the drag ends.
+  A release seen with `drag_running` set ended no click. The receiver moves or copies the files
+  itself; the host deletes nothing after a move.
+- **A drag over the window**, any program's, ours too: `dragged_over` is 1, `drag_column`,
+  `drag_row` and `drag_node` say where, `drag_offered` what it carries.
+- **What a drop does.** `drop_preference` is the action a drop at `drag_column`, `drag_row`
+  takes, `SC2_ACTION_COPY` or `SC2_ACTION_MOVE`; the program updates it as the drag moves. The
+  compositor may pick the other by its keys. `SC2_ACTION_NONE`, the zeroed default, refuses
+  every drop.
+- **The drop** arrives as a paste with `paste_source` `SC2_PASTE_DROP`, `drop_column`,
+  `drop_row`, `drop_node`, and `drop_action`, the action the compositor chose. A uri-list whose
+  every URI is a local `file:` one arrives as `SC2_DATA_PATHS`: the paths, each ending in a 0.
+  Any other uri-list arrives as it is.
 
 ## Title and app_id
 
@@ -163,7 +191,8 @@ whatever the program does:
 
 - It seals the memfd, so the program cannot shrink the memory under the host's reads.
 - It reads only the cells and bytes the node rules allow (`libsc2/contract.h`), clamps
-  `copy_length`, ends `title` and `app_id` itself, and replaces bytes that are not valid UTF-8.
+  `copy_length` and `drag_length`, ends `title` and `app_id` itself, and replaces bytes that
+  are not valid UTF-8. It drags only well formed paths, from its own copy of one whole commit.
 - It gives up on a read when the program keeps `commit_sequence` odd, and tries again at the
   next commit. sc2 waits 100 ms.
 - It bounds its own work per frame. sc2 packs at most `SC2_CELL_CAPACITY` cells, however

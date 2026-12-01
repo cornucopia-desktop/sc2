@@ -39,6 +39,13 @@ static inline bool sequence_read_valid(const uint32_t *sequence, uint32_t begun)
     return begun % 2 == 0 && atomic_load_explicit((const _Atomic uint32_t *)sequence, memory_order_relaxed) == begun;
 }
 
+// Bytes of drag in use, held to its capacity.
+// Read once, since the other side may write it meanwhile.
+static inline uint32_t drag_size(const sc2_screen *screen) {
+    uint32_t length = atomic_load_explicit((const _Atomic uint32_t *)&screen->drag_length, memory_order_relaxed);
+    return length < SC2_DRAG_CAPACITY ? length : SC2_DRAG_CAPACITY;
+}
+
 // Cells a cell node uses; 0 for other kinds and for grids that run past SC2_CELL_CAPACITY.
 static inline uint32_t node_cell_count(const sc2_node *node) {
     uint32_t count = (uint32_t)node->content_width * node->content_height;

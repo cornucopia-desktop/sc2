@@ -62,7 +62,8 @@ static bool region_differs(const sc2_screen *first, const sc2_screen *second, si
 }
 
 static bool output_differs(const sc2_screen *screen, const sc2_screen *committed) {
-    if (region_differs(screen, committed, OUTPUT_START, OUTPUT_SIZE))
+    if (region_differs(screen, committed, OUTPUT_START, OUTPUT_SIZE)
+        || memcmp(committed->drag, screen->drag, drag_size(screen)) != 0)
         return true;
     for (int index = 0; index < NODE_COUNT; index++) {
         const sc2_node *node = &screen->nodes[index];
@@ -86,6 +87,7 @@ static void tick_publish(void) {
     if (screen->copy_sequence != committed->copy_sequence)
         memcpy(committed->copy, screen->copy,
                screen->copy_length < SC2_COPY_CAPACITY ? screen->copy_length : SC2_COPY_CAPACITY);
+    memcpy(committed->drag, screen->drag, drag_size(screen));
     for (int index = 0; index < NODE_COUNT; index++) {
         const sc2_node *node = &screen->nodes[index];
         memcpy(&committed->cells[node->storage_offset], &screen->cells[node->storage_offset],

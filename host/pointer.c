@@ -15,6 +15,7 @@ static void pointer_move(Host *host, wl_fixed_t x, wl_fixed_t y) {
     incoming->mouse_column = fixed_to_eighths(x, host->font.cell_width, host->font.scale);
     incoming->mouse_row = fixed_to_eighths(y, host->font.cell_height, host->font.scale);
     pointer_hit(host);
+    drag_try(host);
 }
 
 // Without cursor-shape-v1: the default cursor from the xcursor theme in settings.
@@ -74,9 +75,17 @@ static void pointer_motion(void *data, struct wl_pointer *, uint32_t, wl_fixed_t
 
 static void pointer_button(void *data, struct wl_pointer *, uint32_t serial, uint32_t, uint32_t button, uint32_t state) {
     Host *host = data;
+    Pointer *pointer = &host->pointer;
+    bool pressed = state == WL_POINTER_BUTTON_STATE_PRESSED;
     host->input_serial = serial;
+    if (button == BTN_LEFT) {
+        pointer->press_armed = pressed;
+        pointer->press_serial = serial;
+        pointer->press_column = host->incoming->mouse_column;
+        pointer->press_row = host->incoming->mouse_row;
+    }
     if (button >= BTN_LEFT && button <= BTN_TASK)
-        transition_set(&host->incoming->mouse_transitions[button - BTN_LEFT], state == WL_POINTER_BUTTON_STATE_PRESSED);
+        transition_set(&host->incoming->mouse_transitions[button - BTN_LEFT], pressed);
 }
 
 // Wheels count through axis_value120; touchpads and other smooth sources in surface units here.

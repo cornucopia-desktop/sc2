@@ -51,7 +51,8 @@ static bool connection_leaks(const int files[3]) {
 }
 
 // The program: shows what was typed, else "woken" once its thread is done, else "ready", or
-// "leaks" when a child would see the connection.
+// "leaks" when a child would see the connection. Typed text is also the path it drags, after a
+// /; text starting with d shows "drag" alone, so later typing changes only the drag.
 static int program_run(void) {
     int files[] = {atoi(getenv("SC2_SHARED_FD")), atoi(getenv("SC2_COMMIT_FD")), atoi(getenv("SC2_INPUT_FD"))};
     sc2_screen *screen = sc2_open();
@@ -66,9 +67,19 @@ static int program_run(void) {
         screen->nodes[0] = (sc2_node){.kind = SC2_NODE_CELLS, .columns = COLUMNS, .rows = 1,
                                       .content_width = COLUMNS, .content_height = 1};
         const char *shown = leaks ? "leaks" : atomic_load(&woken) ? "woken" : "ready";
+        bool dragging = typed && screen->text[0] == 'd';
         for (int column = 0; column < COLUMNS; column++)
-            screen->cells[column] = typed ? (column < (int)typed ? screen->text[column] : ' ')
+            screen->cells[column] = dragging ? (column < 4 ? (uint32_t)"drag"[column] : ' ')
+                                  : typed ? (column < (int)typed ? screen->text[column] : ' ')
                                           : (column < 5 ? (uint32_t)shown[column] : ' ');
+        if (typed && typed < COLUMNS) {
+            screen->drag[0] = '/';
+            for (uint32_t index = 0; index < typed; index++)
+                screen->drag[index + 1] = (uint8_t)screen->text[index];
+            screen->drag[typed + 1] = 0;
+            screen->drag_length = typed + 2;
+            screen->drag_kind = SC2_DRAG_PATHS;
+        }
     }
     sc2_close(screen);
     return 0;
@@ -132,6 +143,26 @@ static bool commit_shows(const Hosted *hosted, const char *expected) {
     return false;
 }
 
+// True once a whole commit's drag is the path expected, the one now included; false when commits
+// stop coming first.
+static bool drag_shows(const Hosted *hosted, const char *expected) {
+    const uint32_t *sequence = &hosted->shared->header.commit_sequence;
+    const sc2_screen *committed = &hosted->shared->committed;
+    size_t length = strlen(expected) + 1;
+    do {
+        bool same;
+        uint32_t begun;
+        do {
+            begun = sequence_read_begin(sequence);
+            same = committed->drag_kind == SC2_DRAG_PATHS && committed->drag_length == length
+                && memcmp(committed->drag, expected, length) == 0;
+        } while (!sequence_read_valid(sequence, begun));
+        if (same)
+            return true;
+    } while (commit_arrives(hosted));
+    return false;
+}
+
 static void input_write(Hosted *hosted, const char *typed, bool closed) {
     sc2_screen *incoming = &hosted->shared->incoming;
     sequence_write_begin(&hosted->shared->header.input_sequence);
@@ -185,6 +216,15 @@ int main(int argument_count, char **arguments) {
     check(commit_shows(&ended, "ready   "), "an end from before the program opened does not end it");
     end_write(&ended);
     check(exit_status(ended.program_id) == 0, "the end-guest key ends the program");
+
+    Hosted dragging = program_start(arguments[0], SC2_VERSION);
+    check(commit_shows(&dragging, "ready   "), "a second program starts");
+    input_write(&dragging, "d1", false);
+    check(commit_shows(&dragging, "drag    ") && drag_shows(&dragging, "/d1"), "a commit carries the program's drag paths");
+    input_write(&dragging, "2", false);
+    check(drag_shows(&dragging, "/d12"), "a change to the drag paths alone is a commit");
+    input_write(&dragging, "", true);
+    check(exit_status(dragging.program_id) == 0, "closed ends it");
 
     Hosted wrong_version = program_start(arguments[0], SC2_VERSION + 1);
     check(exit_status(wrong_version.program_id) == 1, "a program refuses another contract version");

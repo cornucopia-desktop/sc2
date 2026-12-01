@@ -68,6 +68,7 @@ int main(void) {
     if (!screen)
         return 1;
     strcpy(screen->app_id, "hello");
+    screen->drop_preference = SC2_ACTION_COPY;  // a drop shows its first line
     uint32_t typed[TYPED_CAPACITY];
     int typed_length = 0;
     uint32_t text_read_index = 0, paste_sequence = 0;
